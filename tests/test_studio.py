@@ -50,3 +50,14 @@ def test_streamlit_app():
     next(button for button in app.button if button.label == "Prepare CAD download").click().run()
     assert not app.exception
     assert len(app.get("download_button")) == 2
+
+
+def test_thermal_ui():
+    from streamlit.testing.v1 import AppTest
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=90)
+    app.run()
+    app.number_input(key="thermal_hours").set_value(.25).run()
+    app.button(key="run_thermal").click().run()
+    assert not app.exception
+    assert not app.error
+    assert len(app.get("download_button"))==3

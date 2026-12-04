@@ -22,7 +22,7 @@ def cached_export(design, materials):
 
 st.title("SolarCookLab")
 st.caption("DESIGN STUDIO  /  Parametric solar thermal CAD  /  v0.1.0.dev0")
-st.info("Geometry and optical modelling preview. Thermal simulation and experimental validation are not available yet.")
+st.info("Geometry, optics and preliminary lumped thermal simulation. Experimental validation is not available yet.")
 with st.sidebar:
     st.header("Geometry")
     st.caption("Clear cavity dimensions • millimetres")
@@ -123,6 +123,66 @@ try:
 except (ValueError, RuntimeError) as exc:
     st.error(str(exc))
 st.caption("Diffuse sky is unshaded; no diffuse reflector contribution, internal ray tracing, angular glazing correction, cloud forecast or experimental validation.")
+st.subheader("Transient thermal simulation")
+st.caption("Lumped energy-balance model • uncalibrated coefficients • sensible heating only")
+with st.expander("Thermal boundary conditions and load", expanded=True):
+    tc=st.columns(3)
+    hours=tc[0].number_input("Simulation duration (hours)",0.25,12.0,3.0,0.25,key="thermal_hours")
+    ambient=tc[1].number_input("Ambient temperature (°C)",-20.0,60.0,25.0,key="thermal_ambient")
+    initial=tc[2].number_input("Initial temperature (°C)",-20.0,90.0,25.0,key="thermal_initial")
+    tc=st.columns(3)
+    wind=tc[0].number_input("Wind speed (m/s)",0.0,20.0,1.0,0.5,key="thermal_wind")
+    load=tc[1].number_input("Water mass (kg; 0 = empty cooker)",0.0,10.0,1.0,0.25,key="thermal_load")
+    boil=tc[2].number_input("Water boiling threshold (°C)",50.0,110.0,95.0,0.5,key="thermal_boil")
+    st.caption("95 °C is an illustrative high-altitude threshold; adjust to actual pressure. A zero-water run excludes the pot and water.")
+    tc=st.columns(3)
+    hi=tc[0].number_input("Internal convection h (W/m² K)",0.0,30.0,4.0,0.5,key="thermal_hi")
+    delivery=tc[1].slider("Fraction delivered to absorber",0.0,1.0,0.8,0.05,key="thermal_delivery")
+    sky_delta=tc[2].number_input("Sky below ambient (K)",0.0,50.0,10.0,1.0,key="thermal_sky")
+    gm=MATERIALS[materials["glass"]]
+    glass_ref=gm.solar_absorptance
+    glass_a=st.slider("Glass solar absorptance (assumed if not measured)",0.0,float(1-gm.solar_transmittance.value),float(glass_ref.value if glass_ref else .04),0.001,key=f"thermal_glass_{gm.label}")
+    st.caption("Pot mass 0.4 kg, cp 900 J/kg K, exposed area 0.08 m²; contact 1 W/K; pot-water coupling 5 W/K; plate-glass view-factor proxy 0.5; exterior h = 5 + 4 wind. These are illustrative assumptions, not fitted correlations.")
+thermal_signature=(design,tuple(materials.items()),lat,lon,alt,day,clock,offset,rear,sky,dni,dhi,specular,hours,ambient,initial,wind,load,boil,hi,delivery,sky_delta,glass_a)
+if st.button("Run thermal simulation",key="run_thermal"):
+    st.session_state.pop("thermal_result",None)
+    try:
+        with st.spinner("Integrating coupled heat balances"):
+            from solarcooklab.thermal import ThermalInputs, solar_profile, simulate
+            from dataclasses import asdict
+            import pandas as pd
+            inp=ThermalInputs(ambient_C=ambient,initial_C=initial,wind_m_s=wind,
+                water_kg=load,boiling_C=boil,h_inside_W_m2K=hi,
+                absorber_delivery_fraction=delivery,sky_depression_K=sky_delta,
+                glass_absorptance_override=glass_a)
+            start=datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset)))
+            seconds,watts=solar_profile(design,materials,lat,lon,alt,start,hours*3600,rear,dni,dhi,specular)
+            series,summary=simulate(design,materials,inp,seconds,watts)
+            frame=pd.DataFrame(series)
+            metadata={"design":asdict(design),"materials":materials,"thermal_inputs":asdict(inp),
+                "site":{"latitude":lat,"longitude":lon,"altitude_m":alt,"start":start.isoformat(),
+                        "rear_azimuth_deg":rear,"irradiance_source":sky,"dni":dni,"dhi":dhi,"specular_reflectance":specular},
+                "radiation_profile":{"time_s":seconds.tolist(),"aperture_W":watts.tolist(),"samples_per_axis":48},
+                "summary":summary}
+            st.session_state["thermal_result"]=(thermal_signature,frame,metadata)
+    except (ValueError,RuntimeError) as exc:
+        st.error(str(exc))
+result=st.session_state.get("thermal_result")
+if result is not None and result[0]==thermal_signature:
+    _,frame,metadata=result
+    summary=metadata["summary"]
+    chart=frame.assign(minutes=frame.time_s/60).set_index("minutes")
+    st.line_chart(chart[[c for c in chart if c.endswith("_C")]])
+    st.dataframe(frame,hide_index=True,use_container_width=True)
+    st.write("Final temperatures (°C):",summary["final_temperature_C"])
+    if summary["boiling_reached"]:
+        st.success(f"Boiling threshold reached after {summary['boiling_time_s']/60:.1f} min; integration stopped.")
+    else:
+        st.write("Boiling threshold not reached during this run." if load else "Empty-cooker run; final temperature is not necessarily stagnation equilibrium.")
+    st.write(f"Maximum numerical energy residual: {summary['max_abs_energy_residual_J']:.3e} J")
+    st.download_button("Download thermal CSV",frame.to_csv(index=False),"SolarCookLab-thermal.csv","text/csv")
+    st.download_button("Download thermal metadata",json.dumps(metadata,indent=2),"SolarCookLab-thermal.json","application/json")
+st.caption("No evaporation, food cooking kinetics, spatial temperature fields, CFD or experimental validation. Water gain/aperture energy is a model diagnostic, not standardized cooking efficiency.")
 st.subheader("Export design")
 st.caption("Assembly STEP, four component STL files and design.json. Exports include every component regardless of viewer visibility.")
 signature = (design, tuple(materials.items()))

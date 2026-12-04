@@ -1,0 +1,199 @@
+"""Preliminary lumped thermal network. SI units, temperatures internally K."""
+from dataclasses import dataclass, asdict
+from math import isfinite
+import numpy as np
+from scipy.integrate import solve_ivp
+from .materials import MATERIALS, selected_records
+from .radiation import SolarConditions, optical_power
+
+SIGMA = 5.670374419e-8
+MODEL_VERSION = "0.1.0"
+
+
+@dataclass(frozen=True)
+class ThermalInputs:
+    ambient_C: float = 25.
+    initial_C: float = 25.
+    wind_m_s: float = 1.
+    sky_depression_K: float = 10.
+    water_kg: float = 1.
+    boiling_C: float = 95.
+    pot_kg: float = .4
+    pot_cp_J_kgK: float = 900.
+    pot_area_m2: float = .08
+    h_inside_W_m2K: float = 4.
+    h_outside_base_W_m2K: float = 5.
+    wind_coefficient: float = 4.
+    pot_contact_W_K: float = 1.
+    pot_water_W_K: float = 5.
+    plate_glass_view_factor: float = .5
+    absorber_delivery_fraction: float = .8
+    glass_absorptance_override: float | None = None
+
+    def __post_init__(self):
+        if not all(isfinite(v) for v in asdict(self).values() if v is not None):
+            raise ValueError("Inputs must be finite")
+        if not -50 <= self.ambient_C <= 80 or not -50 <= self.initial_C <= 150:
+            raise ValueError("Temperature outside model input range")
+        if min(self.wind_m_s,self.sky_depression_K,self.water_kg,self.h_inside_W_m2K,
+               self.h_outside_base_W_m2K,self.wind_coefficient,self.pot_contact_W_K,
+               self.pot_water_W_K) < 0:
+            raise ValueError("Negative thermal coefficient or mass")
+        if min(self.pot_kg,self.pot_cp_J_kgK,self.pot_area_m2) <= 0:
+            raise ValueError("Pot properties must be positive")
+        if not 50 <= self.boiling_C <= 110:
+            raise ValueError("Boiling threshold outside 50–110 °C")
+        if self.water_kg and self.initial_C >= self.boiling_C:
+            raise ValueError("Initial water must be below boiling threshold")
+        for v in (self.plate_glass_view_factor,self.absorber_delivery_fraction,self.glass_absorptance_override):
+            if v is not None and not 0 <= v <= 1:
+                raise ValueError("Fractions must be in [0,1]")
+        if self.sky_depression_K >= self.ambient_C+273.15:
+            raise ValueError("Sky temperature must exceed absolute zero")
+
+
+def solar_profile(design, materials, latitude, longitude, altitude_m, start,
+                  duration_s, rear_azimuth_deg=0., dni=None, dhi=None,
+                  specular_fraction=None, step_s=300., samples=48):
+    """Vectorized solar positions; sample aperture power then interpolate in time."""
+    import pandas as pd
+    from pvlib.location import Location
+    if not all(isfinite(x) for x in (latitude,longitude,altitude_m,duration_s,step_s)):
+        raise ValueError("Site and time inputs must be finite")
+    if not -90<=latitude<=90 or not -180<=longitude<=180:
+        raise ValueError("Invalid coordinates")
+    if not 0 < duration_s <= 86400 or not 0 < step_s <= 3600 or duration_s/step_s>1440:
+        raise ValueError("Invalid duration or radiation step")
+    stamp = pd.Timestamp(start)
+    if stamp.tzinfo is None:
+        raise ValueError("Timezone-aware start required")
+    seconds = np.linspace(0,duration_s,int(np.ceil(duration_s/step_s))+1)
+    times = pd.DatetimeIndex(stamp+pd.to_timedelta(seconds,unit="s"))
+    site = Location(latitude,longitude,tz="UTC",altitude=altitude_m)
+    pos = site.get_solarposition(times)
+    if (dni is None)!=(dhi is None):
+        raise ValueError("Supply both DNI and DHI or neither")
+    if dni is None:
+        sky = site.get_clearsky(times,model="ineichen",solar_position=pos)
+        dn,dh = sky.dni.to_numpy(),sky.dhi.to_numpy()
+    else:
+        dn,dh = np.full(len(times),dni),np.full(len(times),dhi)
+    power = [optical_power(design,SolarConditions(float(e),float(az),float(d),float(f),rear_azimuth_deg),
+                           materials,samples=samples,specular_fraction=specular_fraction)["total_aperture_W"]
+             for e,az,d,f in zip(pos.apparent_elevation,pos.azimuth,dn,dh)]
+    return seconds,np.asarray(power)
+
+
+def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
+             rtol=1e-7, atol=1e-8, max_step_s=120.):
+    """Integrate sensible heating until user-specified boiling threshold.
+
+    The input profile is aperture incident power, not absorbed or transmitted power.
+    Returns a time series and signed cumulative energy balance.
+    """
+    selected_records(materials)
+    t = np.asarray(times_s,dtype=float)
+    q = np.asarray(aperture_W,dtype=float)
+    if t.ndim!=1 or len(t)<2 or q.shape!=t.shape or not np.isfinite(t).all() or not np.isfinite(q).all():
+        raise ValueError("Time and power must be finite paired 1D arrays")
+    if t[0]!=0 or np.any(np.diff(t)<=0) or t[-1]>86400 or np.any(q<0):
+        raise ValueError("Time starts at zero, increases to <=24h; power is nonnegative")
+    if not all(isfinite(v) and v>0 for v in (output_step_s,rtol,atol,max_step_s)) or t[-1]/output_step_s>10000:
+        raise ValueError("Invalid integration or output resolution")
+    d=design; u=inputs
+    l,w,h,ins,g,b = (x/1000 for x in (d.length,d.width,d.height,d.insulation,d.glass,d.absorber))
+    A=l*w; Ao=(l+2*ins)*(w+2*ins); sides=2*(l+w)*h
+    outer_sides=2*(l+w+4*ins)*(h+ins)
+    m={k:MATERIALS[v] for k,v in materials.items()}
+    def capacity(k,vol):
+        return vol*m[k].density.value*m[k].specific_heat.value
+    glass_alpha=u.glass_absorptance_override
+    if glass_alpha is None:
+        prop=m["glass"].solar_absorptance
+        if prop is None:
+            raise ValueError("Glass solar absorptance missing; supply explicit override")
+        glass_alpha=prop.value
+    tau=m["glass"].solar_transmittance.value
+    if glass_alpha+tau>1+1e-12:
+        raise ValueError("Glass absorptance plus transmittance exceeds one")
+    plate_fraction=tau*m["absorber"].solar_absorptance.value*u.absorber_delivery_fraction
+    names=["glass","absorber","air","insulation"]
+    air_volume=A*(h-b)-u.water_kg/1000.
+    if air_volume<=0:
+        raise ValueError("Water load exceeds cavity air volume")
+    # Air heat capacity uses fixed nominal density, not a pressure-dependent fluid model.
+    C=[capacity("glass",Ao*g),capacity("absorber",A*b),air_volume*1.2*1005.,
+       capacity("insulation",Ao*(h+ins)-A*h)]
+    loaded=u.water_kg>0
+    if loaded:
+        names+=["pot","water"]
+        C += [u.pot_kg*u.pot_cp_J_kgK,u.water_kg*4186.]
+    C=np.asarray(C)
+    hi=u.h_inside_W_m2K
+    ho=u.h_outside_base_W_m2K+u.wind_coefficient*u.wind_m_s
+    k=m["insulation"].conductivity.value
+    edges=[(0,2,hi*A),(1,2,hi*A),
+           (1,3,k*A/(ins/2)),
+           (2,3,sides/(1/hi+ins/(2*k)) if hi else 0.)]
+    if loaded:
+        edges += [(1,4,u.pot_contact_W_K),(2,4,hi*u.pot_area_m2),(4,5,u.pot_water_W_K)]
+    wall_external=(Ao+outer_sides)/(ins/(2*k)+1/ho) if ho else 0.
+    eg=m["glass"].emissivity.value; eb=m["absorber"].emissivity.value
+    effective_eps=1/(1/eg+1/eb-1)
+    rad_factor=SIGMA*A*u.plate_glass_view_factor*effective_eps
+    sky_factor=SIGMA*Ao*eg
+    ambient=u.ambient_C+273.15; sky=ambient-u.sky_depression_K
+    n=len(C); initial=np.full(n,u.initial_C+273.15)
+    # Last states integrate aperture input, model absorbed input, signed external losses.
+    def rhs(sec,y):
+        T=y[:n]
+        incident=float(np.interp(sec,t,q))
+        heat=np.zeros(n)
+        heat[0]=incident*glass_alpha; heat[1]=incident*plate_fraction
+        for i,j,G in edges:
+            flow=G*(T[i]-T[j])
+            heat[i]-=flow; heat[j]+=flow
+        flow=rad_factor*(T[1]**4-T[0]**4)
+        heat[1]-=flow; heat[0]+=flow
+        glass_loss=ho*Ao*(T[0]-ambient)+sky_factor*(T[0]**4-sky**4)
+        wall_loss=wall_external*(T[3]-ambient)
+        heat[0]-=glass_loss; heat[3]-=wall_loss
+        return np.r_[heat/C,incident,incident*(glass_alpha+plate_fraction),glass_loss+wall_loss]
+
+    def boil(sec,y):
+        return y[5]-(u.boiling_C+273.15)
+    boil.terminal=True
+    boil.direction=1
+    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,0.,0.,0.],method="Radau",
+                  dense_output=True,events=boil if loaded else None,
+                  rtol=rtol,atol=atol,max_step=min(max_step_s,float(np.min(np.diff(t)))))
+    if not sol.success:
+        raise RuntimeError(sol.message)
+    end=float(sol.t[-1])
+    out=np.unique(np.r_[np.arange(0,end,output_step_s),end])
+    Y=sol.sol(out)
+    temperature=Y[:n].T-273.15
+    stored=C@(Y[:n]-initial[:,None])
+    residual=Y[n+1]-Y[n+2]-stored
+    reached=bool(loaded and len(sol.t_events[0]))
+    series={"time_s":out,"aperture_W":np.interp(out,t,q)}
+    series.update({name+"_C":temperature[:,i] for i,name in enumerate(names)})
+    series.update({"incident_energy_J":Y[n],"absorbed_energy_J":Y[n+1],
+                   "signed_external_loss_J":Y[n+2],"stored_energy_J":stored,
+                   "energy_residual_J":residual})
+    water_gain=float(C[-1]*(Y[n-1,-1]-initial[-1])) if loaded else None
+    summary={"model_version":MODEL_VERSION,"validated":False,"duration_s":end,
+             "boiling_reached":reached,"boiling_time_s":end if reached else None,
+             "final_temperature_C":dict(zip(names,map(float,temperature[-1]))),
+             "incident_energy_J":float(Y[n,-1]),"absorbed_energy_J":float(Y[n+1,-1]),
+             "signed_external_loss_J":float(Y[n+2,-1]),"stored_energy_J":float(stored[-1]),
+             "max_abs_energy_residual_J":float(np.max(np.abs(residual))),
+             "water_sensible_gain_J":water_gain,
+             "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
+             "capacities_J_K":dict(zip(names,map(float,C))),
+             "glass_absorptance_used":glass_alpha,"absorber_fraction_of_aperture":plate_fraction,
+             "unallocated_optical_fraction":1-glass_alpha-plate_fraction,
+             "coefficients":{"inside_h_W_m2K":hi,"outside_h_W_m2K":ho,"wall_external_W_K":wall_external,
+                             "linear_edges_W_K":[[names[i],names[j],G] for i,j,G in edges],
+                             "plate_glass_radiation_W_K4":rad_factor,"glass_sky_radiation_W_K4":sky_factor}}
+    return series,summary

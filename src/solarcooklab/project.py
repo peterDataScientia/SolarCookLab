@@ -57,6 +57,8 @@ def load_project(raw):
     inputs=ThermalInputs(**data["thermal_inputs"])
     if not isinstance(data["stages"],list) or not 1<=len(data["stages"])<=24:
         raise ValueError("Project requires 1–24 stages")
+    if inputs.evaporation_enabled and len(data["stages"])!=1:
+        raise ValueError("Evaporation continuation currently supports single-stage projects only")
     total=0.
     for stage in data["stages"]:
         _keys(stage,("name","profile","profile_source"),("thermal_overrides","initial_temperatures_C","cover_on"))
@@ -127,11 +129,11 @@ def run_project(project):
                         "summary":summary,"series":{k:v.tolist() for k,v in series.items()}})
         elapsed+=summary["duration_s"]
         previous=summary["final_temperature_C"]; last_load=inputs.water_kg
-        if summary["boiling_reached"]: break
+        if summary["termination_reason"]!="schedule_end": break
     return {"schema_version":1,"model_version":MODEL_VERSION,"project":p,
             "materials":selected_records(selection),"stages":results,"elapsed_s":elapsed,
-            "completed":len(results)==len(p["stages"]) and not results[-1]["summary"]["boiling_reached"],
-            "termination":"boiling_threshold" if results[-1]["summary"]["boiling_reached"] else "schedule_end",
+            "completed":len(results)==len(p["stages"]) and results[-1]["summary"]["termination_reason"]=="schedule_end",
+            "termination":results[-1]["summary"]["termination_reason"],
             "validated":False}
 
 def profile_from_csv(raw):

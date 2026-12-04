@@ -10,7 +10,7 @@ from .cover import exterior_state
 from .pcm import enthalpy,temperature as pcm_temperature,liquid_fraction,conductivity as pcm_conductivity
 
 SIGMA = 5.670374419e-8
-MODEL_VERSION = "0.6.1"
+MODEL_VERSION = "0.7.0"
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,9 @@ class ThermalInputs:
     air_pressure_pa: float = 101325.
     glazing_area_m2: float | None = None
     absorber_extra_capacity_J_K: float = 0.
+    air_leak_W_K: float = 0.
+    pot_solar_share: float = 0.
+    evaporation_enabled: bool = False
 
     def __post_init__(self):
         if not all(isfinite(v) for k,v in asdict(self).items() if v is not None and k!="gap_model"):
@@ -54,6 +57,8 @@ class ThermalInputs:
             raise ValueError("Gap Nusselt number must be >=1 and conductivity positive")
         if self.glazing_area_m2 is not None and self.glazing_area_m2<=0:
             raise ValueError("Glazing area must be positive")
+        if type(self.evaporation_enabled) is not bool: raise ValueError("evaporation_enabled must be Boolean")
+        if self.air_leak_W_K<0 or not 0<=self.pot_solar_share<=1: raise ValueError("Invalid leakage or pot solar share")
         if self.absorber_extra_capacity_J_K<0: raise ValueError("Negative extra absorber capacity")
         if min(self.pot_kg,self.pot_cp_J_kgK,self.pot_area_m2) <= 0:
             raise ValueError("Pot properties must be positive")
@@ -161,6 +166,9 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     C=[capacity("glass",Ag*g),capacity("absorber",A*b)+u.absorber_extra_capacity_J_K,air_volume*1.2*1005.,
        capacity("insulation",Ao*(h+ins)-A*h)]
     loaded=u.water_kg>0
+    evap=loaded and u.evaporation_enabled
+    vapor_L=2257000. # approximate latent heat near 100 C, J/kg
+    vapor_limit=.2*u.water_kg
     if loaded:
         names+=["pot","water"]
         C += [u.pot_kg*u.pot_cp_J_kgK,u.water_kg*4186.]
@@ -241,6 +249,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         T[sl_pcm]=pcm_temperature(storage,(states[sl_pcm]-273.15)*storage.cp_J_kgK)+273.15
         return T
     # Last states integrate aperture input, model absorbed input, signed external losses.
+    # Optional trailing states: leakage energy, evaporated mass, vapor enthalpy.
     def rhs(sec,y):
         T=decode(y[:n])
         incident=float(np.interp(sec,t,q))
@@ -251,6 +260,9 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         wall_external=(Ao+outer_sides)/(ins/(2*k)+1/ho) if ho else 0.
         heat=np.zeros(n)
         heat[0]=incident*glass_inner_fraction; heat[1]=incident*plate_fraction
+        if loaded:
+            direct=incident*plate_fraction*u.pot_solar_share
+            heat[1]-=direct; heat[4]+=direct
         if double:
             heat[outer_index]=incident*glass_outer_fraction
             gap_G=gas_gap(T[0],T[outer_index])["conductance_W_K"]
@@ -277,7 +289,16 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
             top_loss=cover_loss+bypass
         wall_loss=wall_external*(T[3]-ambient)
         heat[3]-=wall_loss
-        ledger=[incident,incident*(glass_total_fraction+plate_fraction),top_loss+wall_loss]
+        leak=u.air_leak_W_K*(T[2]-ambient)
+        heat[2]-=leak
+        mdot=0.; vapor_loss=0.
+        if evap:
+            # Smooth activation over final 0.1 K; no sub-boiling evaporation model.
+            activation=np.clip((T[5]-(u.boiling_C+273.15-.1))/.1,0.,1.)
+            mdot=max(heat[5],0.)*activation/vapor_L
+            heat[5]-=mdot*vapor_L
+            vapor_loss=mdot*(vapor_L+4186.*(T[5]-273.15))
+        ledger=[incident,incident*(glass_total_fraction+plate_fraction),top_loss+wall_loss+leak+vapor_loss]
         if storage is not None:
             top=gt*(T[1]-T[storage_start])
             bottom=gb*(T[storage_start+storage.cells-1]-T[3])
@@ -285,14 +306,21 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         ledger.extend([top_loss,wall_loss])
         if cover is not None:
             ledger.extend([cover_contact_G*(T[outer_index]-T[cover_index]),cover_loss,bypass])
-        return np.r_[heat/C,ledger]
+        deriv=heat/C
+        if evap:
+            deriv[5]=heat[5]/(4186.*max(u.water_kg-y[-2],.5*u.water_kg))
+        return np.r_[deriv,ledger,leak,mdot,vapor_loss]
 
     def boil(sec,y):
         return y[5]-(u.boiling_C+273.15)
     boil.terminal=True
     boil.direction=1
-    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,np.zeros(5+(3 if storage is not None else 0)+(3 if cover is not None else 0))],method="Radau",
-                  dense_output=True,events=boil if loaded else None,
+    def mass_limit(sec,y):
+        return y[-2]-vapor_limit
+    mass_limit.terminal=True
+    mass_limit.direction=1
+    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,np.zeros(8+(3 if storage is not None else 0)+(3 if cover is not None else 0))],method="Radau",
+                  dense_output=True,events=mass_limit if evap else boil if loaded else None,
                   rtol=rtol,atol=atol,max_step=min(max_step_s,float(np.min(np.diff(t)))))
     if not sol.success:
         raise RuntimeError(sol.message)
@@ -301,14 +329,23 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     Y=sol.sol(out)
     temperature=decode(Y[:n]).T-273.15
     stored=C@(Y[:n]-initial[:,None])
+    if evap:
+        # Reference water enthalpy at 0 C, accounting for mass leaving system.
+        stored-=Y[-2]*4186.*temperature[:,5]
     residual=Y[n+1]-Y[n+2]-stored
-    reached=bool(loaded and len(sol.t_events[0]))
+    reached=bool(loaded and not evap and len(sol.t_events[0]))
+    mass_limited=bool(evap and len(sol.t_events[0]))
     series={"time_s":out,"aperture_W":np.interp(out,t,q),
             "ambient_C":np.interp(out,t,ambient_arr),"wind_m_s":np.interp(out,t,wind_arr)}
     series.update({name+"_C":temperature[:,i] for i,name in enumerate(names)})
     series.update({"incident_energy_J":Y[n],"absorbed_energy_J":Y[n+1],
                    "signed_external_loss_J":Y[n+2],"stored_energy_J":stored,
                    "energy_residual_J":residual})
+    series["signed_air_leak_loss_J"]=Y[-3]
+    if evap:
+        series["evaporated_water_kg"]=Y[-2]
+        series["remaining_water_kg"]=u.water_kg-Y[-2]
+        series["vapor_enthalpy_loss_J"]=Y[-1]
     loss_idx=n+3+(3 if storage is not None else 0)
     series["signed_top_loss_J"]=Y[loss_idx]
     series["signed_wall_loss_J"]=Y[loss_idx+1]
@@ -382,8 +419,13 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
                          "screening_flags":flags,"within_screening_envelope":not flags,
                          "screening_basis":"sampled output states; aspect >20 and positive Ra <=1e5; not validation"}
     water_gain=float(C[5]*(Y[5,-1]-initial[5])) if loaded else None
+    if evap: water_gain-=float(Y[-2,-1]*4186.*temperature[-1,5])
     summary={"model_version":MODEL_VERSION,"validated":False,"duration_s":end,
              "boiling_reached":reached,"boiling_time_s":end if reached else None,
+             "termination_reason":"evaporation_mass_limit" if mass_limited else "boiling_threshold" if reached else "schedule_end",
+             "evaporation_enabled":evap,"evaporated_water_kg":float(Y[-2,-1]) if evap else None,
+             "vapor_enthalpy_loss_J":float(Y[-1,-1]) if evap else None,
+             "signed_air_leak_loss_J":float(Y[-3,-1]),"pot_solar_share":u.pot_solar_share if loaded else 0.,
              "initial_temperature_C":dict(zip(names,map(float,decode(initial)-273.15))),
              "final_temperature_C":dict(zip(names,map(float,temperature[-1]))),
              "boundary_profiles_used":ambient_profile_C is not None or wind_profile_m_s is not None,

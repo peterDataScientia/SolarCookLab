@@ -55,6 +55,28 @@ def render_validation(show_figure):
                     show_figure("reconstruction_"+key,reconstruction_plot(case))
             st.dataframe(rows,hide_index=True)
             st.download_button("Download reconstruction report",json.dumps(result,indent=2,allow_nan=False),"SolarCookLab-Folaranmi.json","application/json")
+    with st.expander("Multi-condition discrepancy assessment"):
+        st.caption("Exploratory fit to loaded and unloaded experiments. March 7 is a retrospective check, not blind validation.")
+        if st.button("Run multi-condition assessment",key="multicondition_run"):
+            st.session_state.pop("multicondition_result",None)
+            try:
+                from .model_assessment import assess
+                st.session_state["multicondition_result"]=assess()
+            except (ValueError,RuntimeError,TypeError,KeyError) as exc: st.error(str(exc))
+        multi=st.session_state.get("multicondition_result")
+        if multi:
+            st.write(multi["parameters"])
+            st.write("Scaled Jacobian singular values:",multi["scaled_jacobian_singular_values"])
+            st.write("Active bounds:",multi["active_bounds"])
+            st.caption(multi["limitations"])
+            from .figures import reconstruction_plot
+            rows=[]
+            for key in ("loaded_fit","unloaded_fit","retrospective_test"):
+                case=multi[key];rep=case["report"]
+                rows.append({"case":key,"RMSE_C":rep["noninitial_rmse_C"],"MAE_C":rep["noninitial_mae_C"],"bias_C":rep["noninitial_bias_C"],"matched":rep["noninitial_matched"],"total":rep["noninitial_total"],"termination":case["summary"]["termination_reason"]})
+                show_figure("multi_"+key,reconstruction_plot(case))
+            st.dataframe(rows,hide_index=True)
+            st.download_button("Download multi-condition report",json.dumps(multi,indent=2,allow_nan=False),"SolarCookLab-model-assessment.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

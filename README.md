@@ -2,7 +2,7 @@
 
 Python toolkit for parametric solar box cooker design and thermal simulation.
 
-**Status:** early development (0.7.1.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
+**Status:** early development (0.7.2.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
 
 ## Quick start
 
@@ -62,6 +62,8 @@ PCM enhancement sensitivity supports conductivity, transition midpoint and thick
 Validation workspace includes published observations, time-aligned error metrics and ASAE-inspired numerical cooking-power screening. See [methodology](docs/validation.md).
 
 Folaranmi 2013 approximate thermal reconstruction and frozen-factor day-held-out benchmark: [methodology](docs/folaranmi.md).
+
+Multi-condition model assessment: [methodology](docs/model_assessment.md).
 
 ## Roadmap
 

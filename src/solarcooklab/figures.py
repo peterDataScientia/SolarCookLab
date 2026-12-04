@@ -175,3 +175,17 @@ def pareto_plot(frame):
         style_axes(ax,xlabel="Modeled dry mass [kg]",ylabel="Peak water temperature [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
         return fig
+
+
+def pcm_phase_plot(frame):
+    """Actual mean and cell liquid fractions; no extrapolation."""
+    with style_context():
+        fig=_figure((155,110));ax=fig.subplots()
+        for col in frame:
+            if col.startswith("storage_") and col.endswith("_liquid_fraction"):
+                ax.plot(frame.time_s/60,100*frame[col],color="#A8B8C6",lw=.8,alpha=.8)
+        ax.plot(frame.time_s/60,100*frame.pcm_liquid_fraction,color="#156E9A",lw=2.4,label="Mean liquid fraction")
+        ax.set_ylim(-2,102)
+        style_axes(ax,xlabel="Stage time [min]",ylabel="Liquid fraction [%]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.12))
+        return fig

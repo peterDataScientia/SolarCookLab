@@ -66,6 +66,8 @@ jobs:
         run: python benchmarks/cover_case.py
       - name: Run integrated design benchmark
         run: python benchmarks/integrated_case.py
+      - name: Run phase change storage benchmark
+        run: python benchmarks/pcm_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

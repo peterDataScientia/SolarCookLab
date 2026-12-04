@@ -97,6 +97,7 @@ def optimize_project(base,storage_options,cover_options,wall_thicknesses,wall_ma
                 _price(prices,"cover",cv.label if cv else "",mass["cover"]))
             row={"id":key,"wall_material":wall_label,"wall_mm":d.insulation,
                  "storage_material":st.label if st else "None","storage_mm":st.thickness_mm if st else 0.,
+                 "storage_model":"enthalpy" if st and st.is_pcm else "sensible" if st else "none",
                  "cover_material":cv.label if cv else "None","cover_mm":cv.thickness_mm if cv else 0.,
                  "total_mass_kg":total,"storage_mass_kg":mass["storage"],"cover_mass_kg":mass["cover"],
                  "wall_mass_kg":mass["insulation"],"material_cost":cost}

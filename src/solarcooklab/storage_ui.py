@@ -11,18 +11,26 @@ from .studio import mesh_data,make_figure,export_zip,CAD_EXPORT_CONFIG
 def render_storage(design,materials,site,inputs,show_figure):
     import streamlit as st
     import pandas as pd
-    from .figures import temperatures,evening_comparison
+    from .figures import temperatures,evening_comparison,pcm_phase_plot
     st.subheader("Thermal energy storage")
-    st.caption("Sensible solid slab beneath absorber • charge and discharge • finite-volume temperature gradient")
+    st.caption("Sensible or latent storage slab beneath absorber • charge and discharge • finite-volume temperature gradient")
     with st.expander("Configure storage and evening use"):
-        label=st.selectbox("Storage material",list(PRESETS)+["Custom"],key="tes_material")
-        if label=="Custom":
+        label=st.selectbox("Storage material",list(PRESETS)+["Custom","Custom PCM"],key="tes_material")
+        if label in ("Custom","Custom PCM"):
             name=st.text_input("Material name","Local material",key="tes_name")
             rho=st.number_input("Density [kg/m³]",1.,25000.,1800.,key="tes_rho")
             cp=st.number_input("Specific heat [J/kg K]",1.,10000.,850.,key="tes_cp")
             k=st.number_input("Conductivity [W/m K]",.001,500.,.8,key="tes_k")
             source=st.text_input("Source / measurement reference",key="tes_source")
             basis=st.text_input("Property basis / temperature range",key="tes_basis")
+        phase={}
+        if label=="Custom PCM":
+            st.caption("Enter effective encapsulated-module properties. Latent heat is per kg of complete module. Do not use combined sensible + latent heat capacity as latent heat. Default numbers are illustrative, not verified material specifications.")
+            phase=dict(solidus_C=st.number_input("Solidus [°C]",-40.,249.,59.,key="pcm_solidus"),
+                       liquidus_C=st.number_input("Liquidus [°C]",-39.,250.,61.,key="pcm_liquidus"),
+                       latent_heat_J_kg=1000*st.number_input("Latent heat [kJ/kg module]",.001,1000.,150.,key="pcm_latent"),
+                       liquid_cp_J_kgK=st.number_input("Liquid-state effective cp [J/kg K]",1.,10000.,2200.,key="pcm_cp"),
+                       liquid_k_W_mK=st.number_input("Liquid-state effective k [W/m K]",.001,500.,.25,format="%.3f",key="pcm_k"))
         thickness=st.number_input("Storage thickness [mm]",1.,float(min(500,design.height-design.absorber-.1)),20. if design.height-design.absorber>20.1 else 1.,1.,key="tes_thickness")
         cells=st.number_input("Through-thickness cells",1,20,4,key="tes_cells")
         contact=st.number_input("Contact resistance [m² K/W] (each interface)",0.,1.,.005,.001,format="%.4f",key="tes_contact")
@@ -35,7 +43,7 @@ def render_storage(design,materials,site,inputs,show_figure):
         spec=None
         try:
             kw=dict(cells=cells,upper_contact_m2K_W=contact,lower_contact_m2K_W=contact)
-            spec=StorageSpec(name,rho,cp,k,thickness,source,basis,**kw) if label=="Custom" else preset(label,thickness,**kw)
+            spec=StorageSpec(name,rho,cp,k,thickness,source,basis,**kw,**phase) if label in ("Custom","Custom PCM") else preset(label,thickness,**kw)
             spec.validate_design(design)
         except ValueError as exc:
             st.warning(str(exc))
@@ -109,6 +117,8 @@ def render_storage(design,materials,site,inputs,show_figure):
                     frame=pd.DataFrame(stg["series"])
                     frame["absolute_time_s"]=frame.time_s+stg["start_s"]
                     show_figure(f"tes_{name}_{stg['stage']}",temperatures(frame,time="absolute_time_s",hours=True))
+                    if "pcm_liquid_fraction" in frame:
+                        show_figure(f"pcm_{name}_{stg['stage']}",pcm_phase_plot(frame))
                     summ=stg["summary"]; sd=summ["storage_diagnostics"]
                     rows.append({"configuration":name,"stage":stg["name"],"duration_min":summ["duration_s"]/60,
                                  "water_final_C":summ["final_temperature_C"].get("water"),
@@ -117,6 +127,8 @@ def render_storage(design,materials,site,inputs,show_figure):
                                  "storage_return_to_absorber_kJ":None if sd is None else sd["gross_return_to_absorber_J"]/1000,
                                  "top_loss_kJ":summ["signed_top_loss_J"]/1000,
                                  "wall_loss_kJ":summ["signed_wall_loss_J"]/1000,
+                                 "liquid_fraction":None if sd is None else sd.get("final_liquid_fraction"),
+                                 "latent_change_kJ":None if sd is None or "latent_energy_change_J" not in sd else sd["latent_energy_change_J"]/1000,
                                  "threshold_reached":summ["boiling_reached"]})
             st.dataframe(rows,hide_index=True)
             st.caption("Compare actual simulated duration and threshold status. Storage return to absorber is not useful cooking energy; water gain measures water sensible heating.")

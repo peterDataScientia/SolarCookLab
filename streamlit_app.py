@@ -11,7 +11,7 @@ if (_SOURCE_ROOT / "solarcooklab" / "__init__.py").is_file():
 import streamlit as st
 from solarcooklab import __version__
 from solarcooklab.geometry import BoxDesign
-from solarcooklab.studio import MATERIAL_CHOICES, mesh_data, make_figure, export_zip
+from solarcooklab.studio import MATERIAL_CHOICES, mesh_data, make_figure, export_zip, CAD_EXPORT_CONFIG
 from solarcooklab.materials import selected_records, DATABASE_VERSION, MATERIALS
 from solarcooklab.radiation import site_conditions, optical_power
 from datetime import datetime, date, time, timezone, timedelta
@@ -78,7 +78,7 @@ with view:
     with st.spinner("Building CAD geometry"):
         meshes = cached_mesh(design)
     st.plotly_chart(make_figure(meshes, visible, opacity), use_container_width=True,theme=None,
-        config={"displaylogo":False,"toImageButtonOptions":{"format":"png","filename":"SolarCookLab-CAD","width":1500,"height":1000,"scale":2}})
+        config=CAD_EXPORT_CONFIG)
 with st.expander("Dimensioned engineering sheet"):
     if st.checkbox("Show engineering sheet",key="cad_sheet"):
         show_figure("engineering_sheet",engineering_sheet(design))

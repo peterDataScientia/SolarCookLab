@@ -116,6 +116,17 @@ def test_original_viewer_light_palette():
     assert fig.layout.scene.camera.eye.y==-1.7
     assert fig.layout.scene.camera.eye.z==1.2
     assert fig.layout.scene.camera.projection.type is None
-    assert fig.layout.scene.xaxis.title.text=="X (mm)"
+    assert fig.layout.scene.xaxis.title.text=="X [mm]"
+    assert fig.layout.scene.xaxis.title.font.size==21
+    assert fig.layout.scene.xaxis.title.font.weight=="bold"
+    assert fig.layout.scene.xaxis.tickfont.size==17
+    assert fig.layout.scene.xaxis.tickfont.weight=="bold"
+    assert fig.layout.legend.font.size==16
+    assert fig.layout.legend.font.weight=="bold"
+    assert fig.layout.legend.x==.5
+    from solarcooklab.studio import CAD_EXPORT_CONFIG
+    opts=CAD_EXPORT_CONFIG["toImageButtonOptions"]
+    assert opts["width"]/opts["height"]==1.3
+    assert opts["width"]*opts["scale"]==3120
     assert fig.data[2].opacity==.25
     assert len({t.color for t in fig.data})==4

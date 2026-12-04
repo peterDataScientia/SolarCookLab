@@ -29,6 +29,19 @@ def mesh_data(design: BoxDesign):
     return result
 
 
+# Figentra 130 x 100 mm canvas. Logical pixels at 101.6 pixels/inch:
+# 15 pt labels ~21 px, 12 pt ticks ~17 px, 11 pt legend ~16 px.
+# Browser export 520 x 400 at 6x gives 3120 x 2400 pixels.
+# Pixel count is near 600 dpi at 130 x 100 mm, not a PNG DPI metadata guarantee.
+CAD_EXPORT_CONFIG = {
+    "displaylogo": False,
+    "toImageButtonOptions": {
+        "format": "png", "filename": "SolarCookLab-CAD",
+        "width": 520, "height": 400, "scale": 6,
+    },
+}
+
+
 def make_figure(meshes, visible, glass_opacity=0.25):
     import plotly.graph_objects as go
     fig = go.Figure()
@@ -46,17 +59,24 @@ def make_figure(meshes, visible, glass_opacity=0.25):
             lighting=dict(ambient=0.65, diffuse=0.75, specular=0.25),
             hovertemplate=name.title()+"<br>x: %{x:.1f} mm<br>y: %{y:.1f} mm<br>z: %{z:.1f} mm<extra></extra>",
         ))
+    ink="#182636"
+    font=dict(family="DejaVu Sans, Arial, sans-serif",color=ink,weight="bold")
+    def axis(label):
+        return dict(backgroundcolor="#FFFFFF",gridcolor="#DCE4EC",zerolinecolor="#B9C6D3",
+                    color=ink,tickfont=dict(**font,size=17),
+                    title=dict(text=label+" [mm]",font=dict(**font,size=21)),
+                    ticks="outside",ticklen=6,tickwidth=2,
+                    showline=True,linewidth=2,linecolor=ink,nticks=5)
     fig.update_layout(
-        template="plotly_white",paper_bgcolor="#FFFFFF",plot_bgcolor="#FFFFFF",font=dict(color="#263746"),
-        height=620, margin=dict(l=0,r=0,t=8,b=0),
-        scene=dict(bgcolor="#FFFFFF",aspectmode="data",
-                   xaxis=dict(backgroundcolor="#FFFFFF",gridcolor="#DCE4EC",zerolinecolor="#B9C6D3",color="#263746"),
-                   yaxis=dict(backgroundcolor="#FFFFFF",gridcolor="#DCE4EC",zerolinecolor="#B9C6D3",color="#263746"),
-                   zaxis=dict(backgroundcolor="#FFFFFF",gridcolor="#DCE4EC",zerolinecolor="#B9C6D3",color="#263746"),
-                   xaxis_title="X (mm)",
-                   yaxis_title="Y (mm)", zaxis_title="Z (mm)",
+        template="plotly_white",paper_bgcolor="#FFFFFF",plot_bgcolor="#FFFFFF",font=dict(**font,size=17),
+        height=620,margin=dict(l=0,r=0,t=2,b=2),
+        scene=dict(bgcolor="#FFFFFF",aspectmode="data",domain=dict(x=[0,1],y=[.09,1]),
+                   xaxis=axis("X"),yaxis=axis("Y"),zaxis=axis("Z"),
                    camera=dict(eye=dict(x=1.5,y=-1.7,z=1.2))),
-        uirevision="solarcooklab", legend=dict(orientation="h"),
+        uirevision="solarcooklab",
+        legend=dict(orientation="h",x=.5,xanchor="center",y=0,yanchor="bottom",
+                    font=dict(**font,size=16),bgcolor="rgba(255,255,255,0)",borderwidth=0,
+                    itemsizing="constant",traceorder="normal"),
     )
     return fig
 

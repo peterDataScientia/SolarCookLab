@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solarcooklab"
+version = "0.1.0.dev0"
+description = "Parametric solar box cooker design and thermal simulation"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+cad = ["cadquery>=2.5,<3"]
+test = ["pytest>=8"]
+
+[project.scripts]
+solarcooklab = "solarcooklab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

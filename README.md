@@ -2,7 +2,7 @@
 
 Python toolkit for parametric solar box cooker design and thermal simulation.
 
-**Status:** early development (0.1.0.dev3). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
+**Status:** early development (0.2.0.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
 
 ## Quick start
 
@@ -42,6 +42,8 @@ Single or double glazing can be selected in the UI or with `solarcooklab design 
 The design optimization panel searches fixed reflector tilt and rear azimuth, compares single/double glazing and user-selected gaps, and visualizes representative specular rays. See [optimization methodology](docs/optimization.md).
 
 Double glazing now defaults to temperature-dependent [horizontal natural convection](docs/convection.md), with legacy constant-Nu comparison and screening flags.
+
+Portable scientific projects support time-dependent aperture power, ambient temperature and wind, project-local custom materials, and sequential stages. See [project workspace](docs/projects.md).
 
 ## Roadmap
 

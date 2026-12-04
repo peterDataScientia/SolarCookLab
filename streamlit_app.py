@@ -307,3 +307,7 @@ if st.session_state.get("export_signature") == signature:
     st.download_button("Download CAD ZIP", st.session_state["export_data"],
                        file_name="SolarCookLab-design.zip", mime="application/zip")
 st.caption("The model omits the cooking vessel, hinges, seals and structural cladding. Not a manufacturing-ready design or CFD mesh.")
+
+
+from solarcooklab.project_ui import render_project_workbench
+render_project_workbench()

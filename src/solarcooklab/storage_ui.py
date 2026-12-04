@@ -120,8 +120,11 @@ def render_storage(design,materials,site,inputs,show_figure):
                     if "pcm_liquid_fraction" in frame:
                         show_figure(f"pcm_{name}_{stg['stage']}",pcm_phase_plot(frame))
                     summ=stg["summary"]; sd=summ["storage_diagnostics"]
+                    from .performance import water_delivery
+                    delivery=water_delivery(frame.time_s,frame.water_C,load) if "water_C" in frame and len(frame)>1 else None
                     rows.append({"configuration":name,"stage":stg["name"],"duration_min":summ["duration_s"]/60,
                                  "water_final_C":summ["final_temperature_C"].get("water"),
+                                 "mean_signed_water_power_W":None if delivery is None else delivery["mean_signed_power_W"],
                                  "water_gain_kJ":None if summ["water_sensible_gain_J"] is None else summ["water_sensible_gain_J"]/1000,
                                  "storage_net_change_kJ":None if sd is None else sd["net_energy_change_J"]/1000,
                                  "storage_return_to_absorber_kJ":None if sd is None else sd["gross_return_to_absorber_J"]/1000,

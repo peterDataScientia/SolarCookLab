@@ -208,3 +208,24 @@ def pcm_enhancement_plot(frame):
         if len(data) and data.thickness_mm.nunique()>1:
             ax.set_title("Multiple thicknesses; overlapping points possible",fontsize=10)
         return fig
+
+
+def validation_plot(frame):
+    with style_context():
+        fig=_figure((155,110));ax=fig.subplots()
+        ax.scatter(frame.time_s/60,frame.measured_C,c="#233C52",s=28,label="Measured")
+        ax.plot(frame.time_s/60,frame.predicted_C,c="#B45B37",lw=2,label="Predicted at observations")
+        style_axes(ax,xlabel="Elapsed time [min]",ylabel="Water temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
+        return fig
+
+def cooking_power_plot(report):
+    with style_context():
+        fig=_figure((155,110));ax=fig.subplots()
+        rows=[r for r in report["intervals"] if r["screened"]]
+        fit=report["fit"];lo,hi=fit["delta_T_range_C"]
+        ax.scatter([r["delta_T_C"] for r in rows],[r["standardized_power_W"] for r in rows],c="#1463A3",s=28,label="Screened intervals")
+        ax.plot([lo,hi],[fit["intercept_W"]+fit["slope_W_K"]*x for x in (lo,hi)],c="#B45B37",lw=2,label="OLS fit")
+        style_axes(ax,xlabel="Water − ambient [°C]",ylabel="Standardized power [W]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
+        return fig

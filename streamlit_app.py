@@ -334,6 +334,9 @@ render_storage(design,materials,dict(latitude=lat,longitude=lon,altitude_m=alt,
     start=datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset))).isoformat(),
     rear_azimuth_deg=rear,dni=dni,dhi=dhi,specular_fraction=specular),tes_inputs,show_figure)
 
+from solarcooklab.validation_ui import render_validation
+render_validation(show_figure)
+
 st.subheader("Publication figures")
 st.caption("Figentra 0.1.2 • PNG 600 dpi • PDF and SVG vectors for scientific plots and engineering sheet. Interactive WebGL views use browser PNG export.")
 if st.checkbox("Enable publication figure ZIP",key="publication_export"):

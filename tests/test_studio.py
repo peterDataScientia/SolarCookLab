@@ -19,7 +19,7 @@ def test_mesh_matches_cad(design):
     for mesh in meshes.values():
         assert mesh["vertices"] and mesh["triangles"]
         assert all(0 <= i < len(mesh["vertices"]) for t in mesh["triangles"] for i in t)
-    fig = make_figure(meshes, ["absorber","glass"], 0.4)
+    fig = make_figure(meshes, ["absorber","glass"], 0.4, edges=False)
     assert len(fig.data) == 2
     assert fig.data[1].opacity == 0.4
 
@@ -101,5 +101,41 @@ def test_gap_model_ui():
     app.number_input(key="gap_nusselt").set_value(3.).run()
     app.number_input(key="thermal_hours").set_value(.25).run()
     app.button(key="run_thermal").click().run()
+    assert not app.exception
+    assert not app.error
+
+
+def test_professional_viewer():
+    d=BoxDesign(glazing_layers=2)
+    m=mesh_data(d)
+    fig=make_figure(m,list(m),design=d,dimensions=True)
+    assert fig.layout.paper_bgcolor=="#FFFFFF"
+    assert fig.layout.scene.bgcolor=="#FFFFFF"
+    assert fig.layout.scene.camera.projection.type=="orthographic"
+    assert not fig.layout.scene.xaxis.visible
+    assert any(t.type=="scatter3d" for t in fig.data)
+    assert len(m["glass"]["panes"])==2
+    assert any(t.mode=="text" for t in fig.data if t.type=="scatter3d")
+    ex=make_figure(m,list(m),exploded=True,camera="Top")
+    panes=[t for t in ex.data if t.type=="mesh3d" and t.legendgroup=="glass"]
+    assert len(panes)==2
+    assert max(panes[0].z)<min(panes[1].z)
+    assert ex.layout.scene.camera.up.y==1
+    assert make_figure(m,list(m),style="Dark").layout.paper_bgcolor=="#15202C"
+
+def test_section_geometry():
+    d=BoxDesign(glazing_layers=2)
+    m=mesh_data(d,section=True)
+    assert all(v[0]>=-1e-6 for part in m.values() for v in part["vertices"])
+    assert len(m["glass"]["panes"])==2
+    assert all(part["triangles"] for part in m.values())
+
+def test_viewer_controls():
+    from streamlit.testing.v1 import AppTest
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=90).run()
+    app.radio(key="glazing_configuration").set_value("Double glazing").run()
+    app.radio(key="cad_mode").set_value("Exploded").run()
+    app.selectbox(key="cad_camera").set_value("Top").run()
+    app.radio(key="cad_mode").set_value("Section (X = 0)").run()
     assert not app.exception
     assert not app.error

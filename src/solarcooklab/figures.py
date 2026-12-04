@@ -335,3 +335,18 @@ def receiver_diagnostic_plot(report,name,field="upper_pcm_C"):
         style_axes(ax,xlabel="Charging time [min]",ylabel=("Upper" if field=="upper_pcm_C" else "Lower")+" PCM temperature [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.23),ncol=3)
         return fig
+
+
+def receiver_identifiability_plot(report):
+    import numpy as np
+    with style_context():
+        fig=_figure((155,110));ax=fig.subplots()
+        series=[("Joint",report["joint"],"#233C52")]+[(n.title(),v,c) for (n,v),c in zip(report["per_experiment"].items(),("#1463A3","#B45B37"))]
+        for label,row,color in series:
+            y=np.array(row["relative_singular_values"])
+            ax.semilogy(np.arange(1,len(y)+1),np.maximum(y,1e-12),marker="o",lw=2,color=color,label=label)
+        ax.axhline(.01,color="#777777",ls="--",lw=1,label="1% screening threshold")
+        ax.set_xticks(range(1,len(report["parameter_order"])+1))
+        style_axes(ax,xlabel="Singular mode",ylabel="Relative singular value")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.19),ncol=2)
+        return fig

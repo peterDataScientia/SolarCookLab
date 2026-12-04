@@ -173,6 +173,23 @@ def render_validation(show_figure):
             for field in ("lower_pcm_C","upper_pcm_C"):
                 show_figure("receiver_diagnostic_"+diag_exp+"_"+field,receiver_diagnostic_plot(report,diag_exp,field))
             st.download_button("Download thermal diagnostic",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-diagnostic.json","application/json")
+    with st.expander("Internal parameter identifiability"):
+        st.caption("Conditional local sensitivity; no new fit. Separate fin contact, absorber contact, conductivity and assumed probe x.")
+        if st.button("Run joint identifiability assessment",key="receiver_ident_run"):
+            st.session_state.pop("receiver_ident",None)
+            try:
+                from .receiver_identifiability import characterize
+                with st.spinner("Computing two finite-difference sensitivity scales"):
+                    st.session_state["receiver_ident"]=characterize()
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        report=st.session_state.get("receiver_ident")
+        if report:
+            from .figures import receiver_identifiability_plot
+            st.caption(report["limitations"])
+            st.write(report["joint"])
+            st.dataframe(report["rows"],hide_index=True)
+            show_figure("receiver_identifiability",receiver_identifiability_plot(report))
+            st.download_button("Download identifiability report",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-identifiability.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

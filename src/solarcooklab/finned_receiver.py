@@ -32,6 +32,8 @@ class ReceiverInputs:
     pot_mass_kg: float=.3
     contact_m2K_W: float=0.
     absorber_contact_m2K_W: float=0.
+    fin_contact_m2K_W: float=0.
+    probe_x_mm: float=10.
     liquid_vertical_multiplier: float=1.
     liquid_conductivity_ratio: float=1.
     optical_time_tilt: float=0.
@@ -46,7 +48,8 @@ class ReceiverInputs:
         if not .25<=self.liquid_conductivity_ratio<=3.: raise ValueError('Liquid conductivity ratio 0.25–3')
         if not 1<=self.liquid_vertical_multiplier<=10 or abs(self.optical_time_tilt)>.4:
             raise ValueError("Liquid multiplier 1–10; optical time tilt −0.4 to 0.4")
-        if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W,self.absorber_contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
+        if not 2<=self.probe_x_mm<=18: raise ValueError("Probe x must be in nominal central gap (2–18 mm)")
+        if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W,self.absorber_contact_m2K_W,self.fin_contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
         if self.absorber_thickness_mm<=0 or self.pot_mass_kg<=0 or not 250<=self.limit_C<=500 or type(self.fins) is not bool: raise ValueError("Invalid metal capacity or temperature limit")
 
 def _split(breaks,step):
@@ -106,6 +109,7 @@ def mesh(u):
             if a<pcm_idx.size or b<pcm_idx.size:
                 conductive.append((int(a),int(b),area,ra,rb,contact,g,float(a<pcm_idx.size),float(b<pcm_idx.size)))
     k=.8;al=167.;steel=16.
+    fin_contact=u.contact_m2K_W+u.fin_contact_m2K_W
     # x faces: partition the shared chord into PCM/metal and remaining PCM paths.
     for j in range(nz):
         for l in range(nx-1):
@@ -114,12 +118,12 @@ def mesh(u):
             dl,dr=dx[l]/2,dx[rr]/2
             add(a,b,(ch-max(wl,wr))*dz[j],dl,dr,k,k)
             if common: add(fin_idx[j,l],fin_idx[j,rr],common*dz[j],dl,dr,al,al)
-            if wl>wr: add(fin_idx[j,l],b,(wl-wr)*dz[j],dl,dr,al,k,u.contact_m2K_W)
-            if wr>wl: add(a,fin_idx[j,rr],(wr-wl)*dz[j],dl,dr,k,al,u.contact_m2K_W)
+            if wl>wr: add(fin_idx[j,l],b,(wl-wr)*dz[j],dl,dr,al,k,fin_contact)
+            if wr>wl: add(a,fin_idx[j,rr],(wr-wl)*dz[j],dl,dr,k,al,fin_contact)
     # y-end transfer within each mixed fin strip, lumped through unresolved chord ends.
     for j,l in zip(*np.where(metal>0)):
         remaining=area[l]/dx[l]-fw[l]
-        add(pcm_idx[j,l],fin_idx[j,l],2*dx[l]*dz[j],max(remaining/4,1e-6),fw[l]/4,k,al,u.contact_m2K_W)
+        add(pcm_idx[j,l],fin_idx[j,l],2*dx[l]*dz[j],max(remaining/4,1e-6),fw[l]/4,k,al,fin_contact)
     # z interfaces; preserve the gap between fin tips and absorber.
     for j in range(nz-1):
         for l in range(nx):
@@ -129,8 +133,8 @@ def mesh(u):
             add(a,b,pcm_face,da,db,k,k)
             if pcm_face>1e-15: vertical.append((int(a),int(b),float(pcm_face/(da/k+db/k))))
             if a0 and a1: add(fin_idx[j,l],fin_idx[j+1,l],min(a0,a1),da,db,al,al)
-            if a1>a0: add(a,fin_idx[j+1,l],a1-a0,da,db,k,al,u.contact_m2K_W)
-            if a0>a1: add(fin_idx[j,l],b,a0-a1,da,db,al,k,u.contact_m2K_W)
+            if a1>a0: add(a,fin_idx[j+1,l],a1-a0,da,db,k,al,fin_contact)
+            if a0>a1: add(fin_idx[j,l],b,a0-a1,da,db,al,k,fin_contact)
     for l in range(nx):
         add(bottom,pcm_idx[0,l],area[l],u.absorber_thickness_mm/2000,dz[0]/2,steel,k,u.contact_m2K_W+u.absorber_contact_m2K_W)
         af=metal[-1,l]/dz[-1]
@@ -211,7 +215,8 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_bound
     eligible=np.flatnonzero((x>FIN_THICKNESS/2)&(x<.02-FIN_THICKNESS/2))
     if not len(eligible): eligible=np.flatnonzero(~np.any(m["fin_idx"]>=0,axis=0))
     if not len(eligible): raise ValueError("No probe interpolation support")
-    probe_x=float(np.clip(.01,x[eligible[0]],x[eligible[-1]]))
+    target_x=u.probe_x_mm/1000.
+    probe_x=float(np.clip(target_x,x[eligible[0]],x[eligible[-1]]))
     # Coarse grids may not bracket the requested coordinate; report actual x.
     w=np.zeros(len(x))
     if len(eligible)==1: w[eligible[0]]=1.
@@ -329,7 +334,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_bound
     return {"inputs":asdict(u),"summary":{"boundary_mode":"prescribed_absorber" if forced else "solar_forward","duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
         "nodes":int(n),"pcm_nodes":int(np_),"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
         "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
-        "probe_x_m":probe_x,"probe_target_x_m":.01,"accepted_solver_steps":int(len(sol.t)-1),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
+        "probe_x_m":probe_x,"probe_target_x_m":target_x,"accepted_solver_steps":int(len(sol.t)-1),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
         "max_abs_energy_residual_J":float(np.max(abs(residual))),"pcm_stored_kJ":float(saltgain[-1]/1000),
         "peak_temperature_C":float(T.max()),"final_melt_progress_proxy":series["mean_melt_progress_proxy"][-1],"peak_extra_upward_heat_transfer_W":max(series["extra_upward_heat_transfer_W"])},"series":series,
         "mesh":{"x_edges_m":m["xe"].tolist(),"z_edges_m":m["ze"].tolist(),"final_pcm_C":pcm[-1].tolist(),

@@ -163,3 +163,15 @@ def evening_comparison(results):
         style_axes(ax,xlabel="Evening time [min]",ylabel="Water temperature [°C]" if "water_C" in series else "Absorber temperature [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.18),ncol=2)
         return fig
+
+
+def pareto_plot(frame):
+    """Projected mass-temperature tradeoff; full Pareto status may include cost."""
+    with style_context():
+        fig=_figure((165,115));ax=fig.subplots()
+        for mask,label,color,marker in ((~frame.pareto,"Other evaluated","#9BA8B3","o"),(frame.pareto,"Screened Pareto","#137E69","D")):
+            sub=frame[mask]
+            if len(sub): ax.scatter(sub.total_mass_kg,sub.peak_water_C,c=color,marker=marker,s=35,label=label)
+        style_axes(ax,xlabel="Modeled dry mass [kg]",ylabel="Peak water temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
+        return fig

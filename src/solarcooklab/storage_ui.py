@@ -122,5 +122,8 @@ def render_storage(design,materials,site,inputs,show_figure):
             st.caption("Compare actual simulated duration and threshold status. Storage return to absorber is not useful cooking energy; water gain measures water sensible heating.")
             st.download_button("Download storage results JSON",json.dumps(results,indent=2,allow_nan=False),"SolarCookLab-TES.json","application/json")
             st.download_button("Save storage project",dumps_project(results.get("storage_and_cover",results["with_storage"])["project"]),"SolarCookLab-TES-project.json","application/json")
+            if load>0:
+                from .design_opt_ui import render_optimizer
+                render_optimizer(results["without_storage"]["project"],spec,cover,show_figure)
         if st.checkbox("Prepare storage CAD ZIP",key="tes_export"):
             st.download_button("Download storage CAD ZIP",export_zip(design,materials,spec,cover),"SolarCookLab-TES-CAD.zip","application/zip")

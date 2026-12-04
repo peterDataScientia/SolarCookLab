@@ -13,3 +13,5 @@ Radau integration uses relative tolerance 1e-7 and absolute 1e-8, maximum step <
 Tests check zero forcing equilibrium, energy bookkeeping, boiling event, time-varying forcing, solver tolerance sensitivity, invalid inputs and daytime/night profiles. These verify code, not physical predictive accuracy. The next scientific milestone is independent experimental benchmark validation and sensitivity to coefficients.
 
 For the optional double glazing configuration, see [glazing assumptions](glazing.md).
+
+The double-glazing gap defaults to the [temperature-dependent horizontal natural-convection model](convection.md), with a legacy constant-Nu option.

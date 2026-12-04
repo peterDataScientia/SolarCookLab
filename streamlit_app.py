@@ -157,11 +157,14 @@ with st.expander("Thermal boundary conditions and load", expanded=True):
     gm=MATERIALS[materials["glass"]]
     glass_ref=gm.solar_absorptance
     glass_a=st.slider("Glass solar absorptance (assumed if not measured)",0.0,float(1-gm.solar_transmittance.value),float(glass_ref.value if glass_ref else .04),0.001,key=f"thermal_glass_{gm.label}")
-    nu=st.number_input("Assumed air-gap Nusselt number",1.0,15.0,2.0,0.1,key="gap_nusselt") if layers==2 else 2.0
-    if layers==2:
-        st.caption("Gap conductance = Nu × 0.026 / gap (W/m² K), plus longwave exchange. Nu is an uncalibrated scenario input, not an airflow correlation.")
+    from solarcooklab.convection import standard_pressure_pa
+    gap_method=st.radio("Air-gap convection model",["Hollands (temperature-dependent)","Constant Nusselt (legacy)"],key="gap_method")
+    gap_model="hollands" if gap_method.startswith("Hollands") else "constant"
+    nu=st.number_input("Assumed air-gap Nusselt number",1.0,15.0,2.0,0.1,key="gap_nusselt") if gap_model=="constant" else 2.0
+    pressure=standard_pressure_pa(alt)
+    st.caption(f"Air pressure {pressure/1000:.2f} kPa from standard atmosphere at selected altitude (not measured). Hollands is for horizontal enclosed air layers; extrapolations are flagged.")
     st.caption("Pot mass 0.4 kg, cp 900 J/kg K, exposed area 0.08 m²; contact 1 W/K; pot-water coupling 5 W/K; plate-glass view-factor proxy 0.5; exterior h = 5 + 4 wind. These are illustrative assumptions, not fitted correlations.")
-thermal_signature=(design,tuple(materials.items()),lat,lon,alt,day,clock,offset,rear,sky,dni,dhi,specular,hours,ambient,initial,wind,load,boil,hi,delivery,sky_delta,glass_a,nu)
+thermal_signature=(design,tuple(materials.items()),lat,lon,alt,day,clock,offset,rear,sky,dni,dhi,specular,hours,ambient,initial,wind,load,boil,hi,delivery,sky_delta,glass_a,nu,gap_model,pressure)
 if st.button("Run thermal simulation",key="run_thermal"):
     st.session_state.pop("thermal_result",None)
     try:
@@ -172,7 +175,7 @@ if st.button("Run thermal simulation",key="run_thermal"):
             inp=ThermalInputs(ambient_C=ambient,initial_C=initial,wind_m_s=wind,
                 water_kg=load,boiling_C=boil,h_inside_W_m2K=hi,
                 absorber_delivery_fraction=delivery,sky_depression_K=sky_delta,
-                glass_absorptance_override=glass_a,gap_nusselt_assumed=nu)
+                glass_absorptance_override=glass_a,gap_nusselt_assumed=nu,gap_model=gap_model,air_pressure_pa=pressure)
             start=datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset)))
             seconds,watts=solar_profile(design,materials,lat,lon,alt,start,hours*3600,rear,dni,dhi,specular)
             series,summary=simulate(design,materials,inp,seconds,watts)
@@ -197,6 +200,13 @@ if result is not None and result[0]==thermal_signature:
         st.success(f"Boiling threshold reached after {summary['boiling_time_s']/60:.1f} min; integration stopped.")
     else:
         st.write("Boiling threshold not reached during this run." if load else "Empty-cooker run; final temperature is not necessarily stagnation equilibrium.")
+    if summary.get("gap_diagnostics"):
+        gd=summary["gap_diagnostics"]
+        st.write(f"Air gap: maximum sampled Nu = {gd['max_nusselt']:.3f}; maximum signed Ra = {gd['max_signed_rayleigh']:.0f}")
+        st.line_chart(chart[["gap_nusselt"]])
+        st.line_chart(chart[["gap_h_W_m2K"]])
+        for flag in gd["screening_flags"]:
+            st.warning(flag)
     st.write(f"Maximum numerical energy residual: {summary['max_abs_energy_residual_J']:.3e} J")
     st.download_button("Download thermal CSV",frame.to_csv(index=False),"SolarCookLab-thermal.csv","text/csv")
     st.download_button("Download thermal metadata",json.dumps(metadata,indent=2),"SolarCookLab-thermal.json","application/json")
@@ -208,7 +218,7 @@ with st.expander("Optimization settings",expanded=True):
     opt_step=st.selectbox("Angle grid (degrees)",[5,10,15],index=0,key="opt_angle_step")
     opt_az=st.selectbox("Azimuth grid (degrees)",[15,30,45],index=0,key="opt_az_step")
     opt_gaps=st.multiselect("Double glazing gaps to compare (mm)",[3,6,12,20,30,40,50,60],default=[6,12,20,40],key="opt_gaps")
-    st.caption("Searches reflector angle and rear azimuth, then compares glazing at the best optical orientation. Does not jointly optimize all variables. Coefficients remain unchanged, including assumed air-gap Nusselt number.")
+    st.caption("Searches reflector angle and rear azimuth, then compares glazing at the best optical orientation. Does not jointly optimize all variables. Other thermal assumptions remain unchanged. Air-gap convection is recalculated for each design when Hollands is selected.")
 opt_signature=(thermal_signature,opt_mode,opt_step,opt_az,tuple(opt_gaps))
 if st.button("Run design optimization",key="run_optimization"):
     st.session_state.pop("optimization_result",None)
@@ -220,7 +230,7 @@ if st.button("Run design optimization",key="run_optimization"):
         inp=ThermalInputs(ambient_C=ambient,initial_C=initial,wind_m_s=wind,
             water_kg=load,boiling_C=boil,h_inside_W_m2K=hi,
             absorber_delivery_fraction=delivery,sky_depression_K=sky_delta,
-            glass_absorptance_override=glass_a,gap_nusselt_assumed=nu)
+            glass_absorptance_override=glass_a,gap_nusselt_assumed=nu,gap_model=gap_model,air_pressure_pa=pressure)
         with st.spinner("Searching reflector orientation and comparing glazing"):
             ts,suns=solar_schedule(lat,lon,alt,start,hours*3600,dni,dhi,step_s=300.)
             if opt_mode=="Power at selected time":
@@ -262,6 +272,11 @@ if opt_result is not None and opt_result[0]==opt_signature:
     st.write("Glazing objective:",glazing_comparison["objective"])
     st.write(f"Best tested glazing: {gb['glazing_layers']} pane(s), {gb['air_gap_mm']:g} mm gap")
     st.dataframe(pd.DataFrame(glazing_comparison["ranking"]),hide_index=True,use_container_width=True)
+    screened=glazing_comparison["best_within_gap_screening"]
+    if not gb["within_gap_screening"]:
+        st.warning("Highest ranked design is outside the gap screening envelope or uses constant Nu. Treat it as exploratory.")
+        if screened is not None:
+            st.write(f"Best design passing gap screening: {screened['glazing_layers']} pane(s), {screened['air_gap_mm']:g} mm gap")
     def apply_optimum():
         st.session_state["reflector_tilt"]=int(round(best["angle_deg"]))
         st.session_state["rear_azimuth"]=int(round(best["rear_azimuth_deg"]))%360
@@ -280,7 +295,7 @@ with st.expander("Interactive solar ray visualization"):
             st.caption("Sparse representative specular rays at selected time: green intersects aperture, red misses. This is not an internal cooker ray trace.")
         except (ValueError,RuntimeError) as exc:
             st.error(str(exc))
-st.warning("The design ranking is conditional on assumed optics, weather and heat-transfer coefficients. A wider gap is not necessarily better in reality: constant Nu omits gap-dependent convection. No experimental validation or manufacturing safety assessment.")
+st.warning("The design ranking is conditional on assumed optics, weather and heat-transfer coefficients. Hollands predictions outside the flagged range are exploratory; other coefficients remain uncalibrated. No experimental validation or manufacturing safety assessment.")
 st.subheader("Export design")
 st.caption("Assembly STEP, four component STL files (glazing contains both panes if selected) and design.json. Exports include every component regardless of viewer visibility.")
 signature = (design, tuple(materials.items()))

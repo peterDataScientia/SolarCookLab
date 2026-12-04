@@ -121,14 +121,21 @@ def compare_glazing(design, materials, inputs, times_s, suns, rear,
                      "water_final_C":final.get("water"),"absorber_final_C":final["absorber"],
                      "boiling_reached":r["boiling_reached"],"boiling_time_s":r["boiling_time_s"],
                      "duration_s":r["duration_s"],"water_gain_J":r["water_sensible_gain_J"],
-                     "energy_residual_J":r["max_abs_energy_residual_J"]})
+                     "energy_residual_J":r["max_abs_energy_residual_J"],
+                     "gap_max_rayleigh":r["gap_diagnostics"]["max_signed_rayleigh"] if r["gap_diagnostics"] else None,
+                     "gap_max_nusselt":r["gap_diagnostics"]["max_nusselt"] if r["gap_diagnostics"] else None,
+                     "gap_aspect_ratio":r["gap_diagnostics"]["aspect_ratio"] if r["gap_diagnostics"] else None,
+                     "gap_screening_flags":r["gap_diagnostics"]["screening_flags"] if r["gap_diagnostics"] else [],
+                     "within_gap_screening":r["gap_diagnostics"]["within_screening_envelope"] if r["gap_diagnostics"] else True})
     if inputs.water_kg>0:
         rows.sort(key=lambda x:(0,x["boiling_time_s"]) if x["boiling_reached"] else (1,-x["water_final_C"]))
         objective="fastest boiling threshold; otherwise highest final water temperature"
     else:
         rows.sort(key=lambda x:-x["absorber_final_C"])
         objective="highest final absorber temperature"
-    return {"objective":objective,"best":rows[0],"ranking":rows,
+    screened=[r for r in rows if r["within_gap_screening"]]
+    return {"objective":objective,"best":rows[0],"best_within_gap_screening":screened[0] if screened else None,"ranking":rows,
+            "gap_model":inputs.gap_model,
             "rear_azimuth_deg":rear,"angle_deg":design.reflector_angle,"validated":False}
 
 

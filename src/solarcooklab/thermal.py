@@ -5,9 +5,10 @@ import numpy as np
 from scipy.integrate import solve_ivp
 from .materials import MATERIALS, selected_records
 from .radiation import SolarConditions, optical_power
+from .convection import gap_state
 
 SIGMA = 5.670374419e-8
-MODEL_VERSION = "0.1.0"
+MODEL_VERSION = "0.2.0"
 
 
 @dataclass(frozen=True)
@@ -31,9 +32,11 @@ class ThermalInputs:
     glass_absorptance_override: float | None = None
     gap_nusselt_assumed: float = 2.0
     gap_air_k_W_mK: float = 0.026
+    gap_model: str = "hollands"
+    air_pressure_pa: float = 101325.
 
     def __post_init__(self):
-        if not all(isfinite(v) for v in asdict(self).values() if v is not None):
+        if not all(isfinite(v) for k,v in asdict(self).items() if v is not None and k!="gap_model"):
             raise ValueError("Inputs must be finite")
         if not -50 <= self.ambient_C <= 80 or not -50 <= self.initial_C <= 150:
             raise ValueError("Temperature outside model input range")
@@ -41,6 +44,8 @@ class ThermalInputs:
                self.h_outside_base_W_m2K,self.wind_coefficient,self.pot_contact_W_K,
                self.pot_water_W_K) < 0:
             raise ValueError("Negative thermal coefficient or mass")
+        if self.gap_model not in ("hollands","constant") or not 20000 <= self.air_pressure_pa <= 120000:
+            raise ValueError("Invalid gap model or air pressure")
         if self.gap_nusselt_assumed < 1 or self.gap_air_k_W_mK <= 0:
             raise ValueError("Gap Nusselt number must be >=1 and conductivity positive")
         if min(self.pot_kg,self.pot_cp_J_kgK,self.pot_area_m2) <= 0:
@@ -155,7 +160,10 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     effective_eps=1/(1/eg+1/eb-1)
     rad_factor=SIGMA*A*u.plate_glass_view_factor*effective_eps
     sky_factor=SIGMA*Ao*eg
-    gap_G=Ao*u.gap_air_k_W_mK*u.gap_nusselt_assumed/(d.glazing_gap_mm/1000.) if double else 0.
+    gap_m=d.glazing_gap_mm/1000.
+    def gas_gap(Ti,To):
+        return gap_state(Ti,To,gap_m,Ao,u.air_pressure_pa,u.gap_model,
+                         u.gap_nusselt_assumed,u.gap_air_k_W_mK)
     gap_rad=SIGMA*Ao/(2/eg-1) if double else 0.
     ambient=u.ambient_C+273.15; sky=ambient-u.sky_depression_K
     n=len(C); initial=np.full(n,u.initial_C+273.15)
@@ -167,6 +175,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         heat[0]=incident*glass_inner_fraction; heat[1]=incident*plate_fraction
         if double:
             heat[outer_index]=incident*glass_outer_fraction
+            gap_G=gas_gap(T[0],T[outer_index])["conductance_W_K"]
             gap_flow=gap_G*(T[0]-T[outer_index])+gap_rad*(T[0]**4-T[outer_index]**4)
             heat[0]-=gap_flow; heat[outer_index]+=gap_flow
         for i,j,G in edges:
@@ -200,6 +209,26 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     series.update({"incident_energy_J":Y[n],"absorbed_energy_J":Y[n+1],
                    "signed_external_loss_J":Y[n+2],"stored_energy_J":stored,
                    "energy_residual_J":residual})
+    gap_diagnostics=None
+    gap_G=0.
+    if double:
+        states=[gas_gap(Ti,To) for Ti,To in zip(Y[0],Y[outer_index])]
+        for field in ("rayleigh","nusselt","conductivity_W_mK","h_W_m2K","conductance_W_K","film_temperature_K"):
+            series["gap_"+field]=np.array([s[field] for s in states])
+        gap_G=states[-1]["conductance_W_K"]
+        aspect=min(l+2*ins,w+2*ins)/gap_m
+        max_ra=float(np.max(series["gap_rayleigh"]))
+        flags=[]
+        if u.gap_model=="hollands":
+            if aspect<=20: flags.append("Aspect ratio <=20: finite-enclosure extrapolation")
+            if max_ra>1e5: flags.append("Sampled positive Ra >100000: correlation extrapolation")
+        else:
+            flags.append("Constant Nusselt scenario, not a convection correlation")
+        gap_diagnostics={"model":u.gap_model,"pressure_pa":u.air_pressure_pa,"aspect_ratio":aspect,
+                         "max_signed_rayleigh":max_ra,"max_nusselt":float(np.max(series["gap_nusselt"])),
+                         "final_nusselt":states[-1]["nusselt"],"final_h_W_m2K":states[-1]["h_W_m2K"],
+                         "screening_flags":flags,"within_screening_envelope":not flags,
+                         "screening_basis":"sampled output states; aspect >20 and positive Ra <=1e5; not validation"}
     water_gain=float(C[5]*(Y[5,-1]-initial[5])) if loaded else None
     summary={"model_version":MODEL_VERSION,"validated":False,"duration_s":end,
              "boiling_reached":reached,"boiling_time_s":end if reached else None,
@@ -210,12 +239,12 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "water_sensible_gain_J":water_gain,
              "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
              "capacities_J_K":dict(zip(names,map(float,C))),
-             "glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
+             "gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
              "glazing_system_transmittance":tau_system,"glass_inner_absorbed_fraction":glass_inner_fraction,
              "glass_outer_absorbed_fraction":glass_outer_fraction,"absorber_fraction_of_aperture":plate_fraction,
              "unallocated_optical_fraction":1-glass_total_fraction-plate_fraction,
              "coefficients":{"inside_h_W_m2K":hi,"outside_h_W_m2K":ho,"wall_external_W_K":wall_external,
                              "linear_edges_W_K":[[names[i],names[j],G] for i,j,G in edges],
-                             "gap_conductance_W_K":gap_G,"gap_radiation_W_K4":gap_rad,
+                             "gap_conductance_W_K":gap_G,"gap_conductance_value_at":"final time","gap_radiation_W_K4":gap_rad,
                              "plate_glass_radiation_W_K4":rad_factor,"glass_sky_radiation_W_K4":sky_factor}}
     return series,summary

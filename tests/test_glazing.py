@@ -40,7 +40,7 @@ def test_double_thermal():
     s,r=simulate(D,M,ThermalInputs(sky_depression_K=0),[0,600],[0,0])
     assert len(r["final_temperature_C"])==7
     assert all(v==pytest.approx(25,abs=1e-8) for v in r["final_temperature_C"].values())
-    s,r=simulate(D,M,ThermalInputs(),[0,1800],[200,200])
+    s,r=simulate(D,M,ThermalInputs(gap_model="constant"),[0,1800],[200,200])
     assert r["max_abs_energy_residual_J"]<.01
     assert r["water_sensible_gain_J"]==pytest.approx(4186*(s["water_C"][-1]-25))
     assert r["glass_inner_absorbed_fraction"]==pytest.approx(.06*.86)

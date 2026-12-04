@@ -91,3 +91,15 @@ def test_optimization_ui():
     app.button(key="apply_optimum").click().run()
     assert not app.exception
     assert not app.error
+
+
+def test_gap_model_ui():
+    from streamlit.testing.v1 import AppTest
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=90).run()
+    app.radio(key="glazing_configuration").set_value("Double glazing").run()
+    app.radio(key="gap_method").set_value("Constant Nusselt (legacy)").run()
+    app.number_input(key="gap_nusselt").set_value(3.).run()
+    app.number_input(key="thermal_hours").set_value(.25).run()
+    app.button(key="run_thermal").click().run()
+    assert not app.exception
+    assert not app.error

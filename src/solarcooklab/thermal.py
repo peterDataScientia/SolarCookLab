@@ -7,9 +7,10 @@ from .materials import MATERIALS, selected_records, resolve_material
 from .radiation import SolarConditions, optical_power
 from .convection import gap_state
 from .cover import exterior_state
+from .pcm import enthalpy,temperature as pcm_temperature,liquid_fraction,conductivity as pcm_conductivity
 
 SIGMA = 5.670374419e-8
-MODEL_VERSION = "0.5.0"
+MODEL_VERSION = "0.6.0"
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         C += [capacity("glass",Ao*g)]
     outer_index=len(C)-1 if double else 0
     storage_start=len(C)
+    pcm=storage is not None and storage.is_pcm
     if storage is not None:
         names.extend(storage.names)
         C.extend([storage.mass(d)*storage.cp_J_kgK/storage.cells]*storage.cells)
@@ -184,9 +186,18 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         ks=storage.conductivity_W_mK
         Gtop=A/(storage.upper_contact_m2K_W+dx/(2*ks))
         Gbottom=A/(storage.lower_contact_m2K_W+dx/(2*ks)+ins/(2*k))
-        edges.append((1,storage_start,Gtop))
-        edges.extend((j,j+1,A*ks/dx) for j in range(storage_start,storage_start+storage.cells-1))
-        edges.append((storage_start+storage.cells-1,3,Gbottom))
+        if not pcm:
+            edges.append((1,storage_start,Gtop))
+            edges.extend((j,j+1,A*ks/dx) for j in range(storage_start,storage_start+storage.cells-1))
+            edges.append((storage_start+storage.cells-1,3,Gbottom))
+    def phase_edges(T):
+        kk=pcm_conductivity(storage,T[storage_start:storage_start+storage.cells]-273.15)
+        gt=A/(storage.upper_contact_m2K_W+dx/(2*kk[0]))
+        gb=A/(storage.lower_contact_m2K_W+dx/(2*kk[-1])+ins/(2*k))
+        ee=[(1,storage_start,gt)]
+        ee.extend((storage_start+j,storage_start+j+1,A/(dx/(2*kk[j])+dx/(2*kk[j+1]))) for j in range(storage.cells-1))
+        ee.append((storage_start+storage.cells-1,3,gb))
+        return ee,gt,gb
     if cover is not None:
         edges.append((outer_index,cover_index,cover_contact_G))
     if loaded:
@@ -211,9 +222,19 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
             initial[names.index(name)]=value+273.15
     if loaded and initial[5]>=u.boiling_C+273.15:
         raise ValueError("Initial water must be strictly below boiling threshold")
+    # PCM state = H / solid cp + 273.15. Reference capacity times state change
+    # gives actual sensible plus latent energy, preserving the energy ledger.
+    if pcm:
+        sl_pcm=slice(storage_start,storage_start+storage.cells)
+        initial[sl_pcm]=enthalpy(storage,initial[sl_pcm]-273.15)/storage.cp_J_kgK+273.15
+    def decode(states):
+        if not pcm: return states
+        T=states.copy()
+        T[sl_pcm]=pcm_temperature(storage,(states[sl_pcm]-273.15)*storage.cp_J_kgK)+273.15
+        return T
     # Last states integrate aperture input, model absorbed input, signed external losses.
     def rhs(sec,y):
-        T=y[:n]
+        T=decode(y[:n])
         incident=float(np.interp(sec,t,q))
         ambient=float(np.interp(sec,t,ambient_arr))+273.15
         sky=ambient-u.sky_depression_K
@@ -227,7 +248,12 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
             gap_G=gas_gap(T[0],T[outer_index])["conductance_W_K"]
             gap_flow=gap_G*(T[0]-T[outer_index])+gap_rad*(T[0]**4-T[outer_index]**4)
             heat[0]-=gap_flow; heat[outer_index]+=gap_flow
-        for i,j,G in edges:
+        active_edges=edges
+        gt,gb=(Gtop,Gbottom) if storage is not None else (0.,0.)
+        if pcm:
+            dynamic,gt,gb=phase_edges(T)
+            active_edges=edges+dynamic
+        for i,j,G in active_edges:
             flow=G*(T[i]-T[j])
             heat[i]-=flow; heat[j]+=flow
         flow=rad_factor*(T[1]**4-T[0]**4)
@@ -245,8 +271,8 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         heat[3]-=wall_loss
         ledger=[incident,incident*(glass_total_fraction+plate_fraction),top_loss+wall_loss]
         if storage is not None:
-            top=Gtop*(T[1]-T[storage_start])
-            bottom=Gbottom*(T[storage_start+storage.cells-1]-T[3])
+            top=gt*(T[1]-T[storage_start])
+            bottom=gb*(T[storage_start+storage.cells-1]-T[3])
             ledger.extend([max(top,0.),max(-top,0.),bottom])
         ledger.extend([top_loss,wall_loss])
         if cover is not None:
@@ -265,7 +291,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     end=float(sol.t[-1])
     out=np.unique(np.r_[np.arange(0,end,output_step_s),end])
     Y=sol.sol(out)
-    temperature=Y[:n].T-273.15
+    temperature=decode(Y[:n]).T-273.15
     stored=C@(Y[:n]-initial[:,None])
     residual=Y[n+1]-Y[n+2]-stored
     reached=bool(loaded and len(sol.t_events[0]))
@@ -315,6 +341,18 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
           "net_heat_to_insulation_J":float(Y[n+5,-1]),
           "max_abs_storage_residual_J":float(np.max(np.abs(series["storage_energy_residual_J"]))),
           "max_sampled_gradient_K":float(np.max(np.ptp(temperature[:,sl],axis=1)))}
+    if pcm:
+        fraction=liquid_fraction(storage,temperature[:,sl_pcm])
+        frac=fraction.mean(axis=1)
+        latent=storage.mass(d)*storage.latent_heat_J_kg*frac
+        series["pcm_liquid_fraction"]=frac
+        series["pcm_latent_energy_J"]=latent
+        series["pcm_latent_energy_change_J"]=latent-latent[0]
+        for j,name in enumerate(storage.names):
+            series[name+"_liquid_fraction"]=fraction[:,j]
+        storage_diagnostics.update(initial_liquid_fraction=float(frac[0]),final_liquid_fraction=float(frac[-1]),
+            peak_sampled_liquid_fraction=float(np.max(frac)),latent_energy_change_J=float(latent[-1]-latent[0]),
+            sensible_energy_change_J=float(change[-1]-(latent[-1]-latent[0])))
     gap_diagnostics=None
     gap_G=0.
     if double:
@@ -338,7 +376,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     water_gain=float(C[5]*(Y[5,-1]-initial[5])) if loaded else None
     summary={"model_version":MODEL_VERSION,"validated":False,"duration_s":end,
              "boiling_reached":reached,"boiling_time_s":end if reached else None,
-             "initial_temperature_C":dict(zip(names,map(float,initial-273.15))),
+             "initial_temperature_C":dict(zip(names,map(float,decode(initial)-273.15))),
              "final_temperature_C":dict(zip(names,map(float,temperature[-1]))),
              "boundary_profiles_used":ambient_profile_C is not None or wind_profile_m_s is not None,
              "incident_energy_J":float(Y[n,-1]),"absorbed_energy_J":float(Y[n+1,-1]),
@@ -347,6 +385,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "water_sensible_gain_J":water_gain,
              "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
              "capacities_J_K":dict(zip(names,map(float,C))),
+             "capacity_basis":"reference sensible capacity (solid cp for PCM); latent heat integrated in enthalpy",
              "cover_diagnostics":cover_diagnostics,"signed_top_loss_J":float(Y[loss_idx,-1]),
              "signed_wall_loss_J":float(Y[loss_idx+1,-1]),"storage_diagnostics":storage_diagnostics,"gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
              "glazing_system_transmittance":tau_system,"glass_inner_absorbed_fraction":glass_inner_fraction,
@@ -354,7 +393,8 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "unallocated_optical_fraction":1-glass_total_fraction-plate_fraction,
              "coefficients":{"inside_h_W_m2K":hi,"outside_h_W_m2K":ho,"wall_external_W_K":wall_external,
                              "outside_coefficients_basis":"nominal inputs; actual boundary profiles may vary",
-                             "linear_edges_W_K":[[names[i],names[j],G] for i,j,G in edges],
+                             "linear_edges_W_K":[[names[i],names[j],G] for i,j,G in (edges+phase_edges(decode(Y[:n,-1]))[0] if pcm else edges)],
+                             "pcm_conductance_basis":"final phase-dependent state" if pcm else None,
                              "gap_conductance_W_K":gap_G,"gap_conductance_value_at":"final time","gap_radiation_W_K4":gap_rad,
                              "plate_glass_radiation_W_K4":rad_factor,"glass_sky_radiation_W_K4":sky_factor}}
     return series,summary

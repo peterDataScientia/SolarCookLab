@@ -25,6 +25,11 @@ class StorageSpec:
     cells:int=4
     upper_contact_m2K_W:float=.005
     lower_contact_m2K_W:float=.005
+    solidus_C:float|None=None
+    liquidus_C:float|None=None
+    latent_heat_J_kg:float|None=None
+    liquid_cp_J_kgK:float|None=None
+    liquid_k_W_mK:float|None=None
     def __post_init__(self):
         if not all(isinstance(x,str) and x.strip() for x in (self.label,self.source,self.basis)):
             raise ValueError("Storage material label, source and basis required")
@@ -37,6 +42,17 @@ class StorageSpec:
             raise ValueError("Storage mesh requires 1–20 cells")
         for x in (self.upper_contact_m2K_W,self.lower_contact_m2K_W):
             if not isfinite(x) or x<0: raise ValueError("Invalid contact resistance")
+        phase=(self.solidus_C,self.liquidus_C,self.latent_heat_J_kg,self.liquid_cp_J_kgK,self.liquid_k_W_mK)
+        if any(x is not None for x in phase):
+            if any(x is None or isinstance(x,bool) or not isfinite(x) for x in phase):
+                raise ValueError("PCM requires all five phase properties")
+            if not -40<=self.solidus_C<self.liquidus_C<=250 or self.liquidus_C-self.solidus_C<.5:
+                raise ValueError("PCM transition interval must be >=0.5 K within -40 to 250 C")
+            if not 0<self.latent_heat_J_kg<=1000000 or not 1<=self.liquid_cp_J_kgK<=10000 or not .001<=self.liquid_k_W_mK<=500:
+                raise ValueError("Invalid PCM latent heat, liquid heat capacity or conductivity")
+    @property
+    def is_pcm(self):
+        return self.latent_heat_J_kg is not None
     @property
     def names(self):
         return tuple(f"storage_{j+1}" for j in range(self.cells))
@@ -49,7 +65,8 @@ class StorageSpec:
     def record(self,d):
         mass=self.mass(d)
         return {**asdict(self),"mass_kg":mass,"volume_m3":mass/self.density_kg_m3,
-                "heat_capacity_J_K":mass*self.cp_J_kgK,"validated":False}
+                "heat_capacity_J_K":mass*self.cp_J_kgK,"storage_model":"enthalpy" if self.is_pcm else "sensible",
+                "latent_capacity_J":mass*self.latent_heat_J_kg if self.is_pcm else None,"validated":False}
 def preset(label,thickness_mm=20.,**kwargs):
     rho,cp,k,basis,source=PRESETS[label]
     return StorageSpec(label,rho,cp,k,thickness_mm,source,basis,**kwargs)

@@ -38,9 +38,9 @@ class Property:
     def __post_init__(self):
         if not isfinite(self.value) or self.value < 0:
             raise ValueError("Property must be finite and nonnegative")
-        if self.source not in SOURCES or not self.basis:
+        if not isinstance(self.source,str) or not self.source.strip() or not isinstance(self.basis,str) or not self.basis.strip():
             raise ValueError("Property requires source and basis")
-        if self.status not in {"reference", "representative", "proxy"}:
+        if self.status not in {"reference", "representative", "proxy", "user_supplied"}:
             raise ValueError("Unknown data status")
 
 
@@ -89,7 +89,7 @@ class Material:
         for key, unit in UNITS.items():
             prop = getattr(self, key)
             properties[key] = None if prop is None else {
-                **asdict(prop), "unit": unit, "source_url": SOURCES[prop.source]
+                **asdict(prop), "unit": unit, "source_url": SOURCES.get(prop.source, prop.source if prop.source.startswith(("https://","http://")) else None)
             }
         return {"label": self.label, "component": self.component,
                 "description": self.description, "properties": properties,
@@ -159,14 +159,57 @@ MATERIAL_CHOICES = MappingProxyType({
 })
 
 
+def resolve_material(component, value):
+    if isinstance(value,Material):
+        material=value
+    elif isinstance(value,str) and value in MATERIALS:
+        material=MATERIALS[value]
+    else:
+        raise ValueError(f"Unknown material for {component}")
+    if material.component!=component:
+        raise ValueError(f"Invalid material component: {component}")
+    required={"glass":("emissivity","solar_transmittance"),
+              "absorber":("emissivity","solar_absorptance"),
+              "reflector":("solar_reflectance",),"insulation":()}
+    if component not in required:
+        raise ValueError("Unknown component")
+    for field in required[component]:
+        prop=getattr(material,field)
+        if prop is None or (field=="emissivity" and prop.value<=0):
+            raise ValueError(f"{component} requires {field}")
+    return material
+
+
+def custom_material(component,data):
+    if not isinstance(data,dict) or set(data)!={"label","description","properties"}:
+        raise ValueError("Custom material requires label, description, properties")
+    if not isinstance(data["label"],str) or not data["label"].strip() or not isinstance(data["description"],str):
+        raise ValueError("Invalid custom material label or description")
+    props=data["properties"]
+    if not isinstance(props,dict) or set(props)-set(UNITS):
+        raise ValueError("Unknown custom material property")
+    result={}
+    for field in UNITS:
+        value=props.get(field)
+        if value is None:
+            if field in ("density","conductivity","specific_heat"):
+                raise ValueError(f"Missing {field}")
+            result[field]=None
+        else:
+            if not isinstance(value,dict) or set(value)!={"value","source","basis"}:
+                raise ValueError(f"{field} requires value, source, basis")
+            if isinstance(value["value"],bool) or not isinstance(value["value"],(int,float)):
+                raise ValueError(f"{field} must be numeric")
+            result[field]=Property(**value,status="user_supplied")
+    return resolve_material(component,Material(component,data["label"],data["description"],**result))
+
+
 def selected_records(selection):
     if set(selection) != set(MATERIAL_CHOICES):
         raise ValueError("Select a material for every component")
     result = {}
     for component, label in selection.items():
-        if label not in MATERIAL_CHOICES[component]:
-            raise ValueError(f"Invalid material for {component}: {label}")
-        result[component] = MATERIALS[label].record()
+        result[component] = resolve_material(component,label).record()
     return result
 
 
@@ -180,7 +223,7 @@ def component_estimates(selection, volumes_mm3):
         volume = volumes_mm3[component]
         if not isfinite(volume) or volume <= 0:
             raise ValueError("Volume must be finite and positive")
-        m = MATERIALS[label]
+        m = resolve_material(component,label)
         mass = volume*1e-9*m.density.value
         result[component] = {"mass_kg": mass, "heat_capacity_J_K": mass*m.specific_heat.value}
     return result

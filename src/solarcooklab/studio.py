@@ -60,15 +60,13 @@ def export_zip(design: BoxDesign, materials):
     """Export exact CAD solids and traceable reference material properties."""
     if set(materials) != set(MATERIAL_CHOICES):
         raise ValueError("Select a material for every component")
-    for component, material in materials.items():
-        if material not in MATERIAL_CHOICES[component]:
-            raise ValueError(f"Invalid material for {component}")
+    records=selected_records(materials)
     buffer = BytesIO()
     with TemporaryDirectory() as tmp:
         root = export_design(design, tmp)
         path = Path(root) / "design.json"
         manifest = json.loads(path.read_text(encoding="utf-8"))
-        manifest["selected_material_labels"] = materials
+        manifest["selected_material_labels"] = {k:v["label"] for k,v in records.items()}
         manifest["material_properties_validated"] = False
         manifest["material_database_version"] = DATABASE_VERSION
         manifest["selected_material_properties"] = selected_records(materials)

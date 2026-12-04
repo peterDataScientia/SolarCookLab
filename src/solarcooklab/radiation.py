@@ -8,7 +8,7 @@ from math import sin, cos, radians, isfinite
 import numpy as np
 
 from .geometry import BoxDesign
-from .materials import MATERIALS, selected_records
+from .materials import MATERIALS, selected_records, resolve_material
 
 
 @dataclass(frozen=True)
@@ -69,9 +69,9 @@ def optical_power(design: BoxDesign, sun: SolarConditions, materials,
     selected_records(materials)
     if not isinstance(samples, int) or not 8 <= samples <= 512:
         raise ValueError("samples must be an integer in [8, 512]")
-    glass = MATERIALS[materials["glass"]]
-    mirror = MATERIALS[materials["reflector"]]
-    absorber = MATERIALS[materials["absorber"]]
+    glass = resolve_material("glass",materials["glass"])
+    mirror = resolve_material("reflector",materials["reflector"])
+    absorber = resolve_material("absorber",materials["absorber"])
     tau = glass.solar_transmittance.value ** design.glazing_layers
     rho = mirror.solar_reflectance.value
     alpha = absorber.solar_absorptance.value

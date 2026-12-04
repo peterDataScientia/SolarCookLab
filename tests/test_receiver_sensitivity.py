@@ -1,4 +1,5 @@
 import numpy as np
+from scipy.integrate import trapezoid
 import pytest
 from solarcooklab.finned_receiver import ReceiverInputs,solve,_vertical_extra,_optical_profile
 from solarcooklab.receiver_sensitivity import sensitivity
@@ -19,7 +20,7 @@ def test_optical_ramp_energy():
         u=ReceiverInputs(optical_fraction=.3,optical_time_tilt=tilt)
         fn=_optical_profile(t,q,u)
         power=beam*np.array([fn(x) for x in grid])
-        assert np.trapz(power,grid)==pytest.approx(.3*np.trapz(beam,grid),rel=1e-6)
+        assert trapezoid(power,grid)==pytest.approx(.3*trapezoid(beam,grid),rel=1e-6)
     with pytest.raises(ValueError): _optical_profile(t,q,ReceiverInputs(optical_fraction=1.,optical_time_tilt=.4))
 
 def test_solid_state_identical_and_energy():

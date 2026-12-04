@@ -1,0 +1,9 @@
+# Glazing configurations
+
+Select one or two identical panes and the inter-pane air gap. Default single remains unchanged. Double glazing adds two separated CAD solids under one glazing component; mass and heat capacity use both solids, while the reflector hinge rises with the glazing stack. CAD omits the frame and spacer. The thermal model assumes a closed air gap despite the omitted seals.
+
+Optical system transmittance is tau for one pane and tau squared for two. Outer pane absorbs alpha times aperture power; inner absorbs alpha times tau times aperture power. Inter-pane shortwave multiple reflections and angle dependence are not included, so this is a sequential attenuation approximation, not an ISO-rated glazing calculation.
+
+Double glazing adds a separate outer-glass temperature state. Inner glass exchanges with absorber and internal air; outer glass exchanges with wind and sky. The inter-pane heat transfer is G(T_inner-T_outer) plus sigma A/(2/epsilon-1)*(T_inner^4-T_outer^4), where G=A*Nu*k_air/gap. The assumed Nu defaults to 2, user adjustable; k_air is fixed at 0.026 W/(m K). No natural convection correlation, spacer bridges, ventilation, temperature dependent gas properties or glazing stress calculation. Each pane is isothermal. Water boiling event and energy accounting remain unchanged.
+
+References for general heat transfer mechanisms: ASHRAE Fenestration chapter (https://handbook.ashrae.org/Handbooks/F25/SI/F25_Ch15/F25_Ch15_si.aspx); EnergyPlus Window Heat Balance Calculation (https://energyplus.readthedocs.io/en/latest/guides/engineering-reference/window-heat-balance-calculation.html). The implementation is not an implementation of ISO 15099 and is not experimentally validated. The air gap and glazing selection do not by themselves reproduce any tilted experimental apparatus.

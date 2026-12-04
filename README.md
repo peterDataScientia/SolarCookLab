@@ -37,6 +37,8 @@ The solar radiation panel estimates position, clear-sky or manual DNI/DHI, direc
 
 The thermal simulation panel integrates a lumped heat-transfer model using the optical time profile, with CSV and metadata export, sensible heating and a boiling stop event. See [thermal model assumptions](docs/thermal.md).
 
+Single or double glazing can be selected in the UI or with `solarcooklab design --glazing-layers 2 --glazing-gap-mm 40`. See [glazing assumptions](docs/glazing.md).
+
 ## Roadmap
 
 1. Parametric CAD geometry and export.

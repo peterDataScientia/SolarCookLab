@@ -30,7 +30,11 @@ with st.sidebar:
     width = st.number_input("Width (mm)", 150, 2000, 500, 25)
     height = st.number_input("Height (mm)", 80, 1000, 250, 10)
     insulation = st.number_input("Insulation (mm)", 5, 200, 50, 5)
-    glass = st.number_input("Glass (mm)", 1.0, 20.0, 4.0, 0.5)
+    glazing = st.radio("Glazing configuration", ["Single glazing", "Double glazing"], key="glazing_configuration")
+    layers = 2 if glazing == "Double glazing" else 1
+    glass = st.number_input("Glass thickness per pane (mm)", 1.0, 20.0, 4.0, 0.5)
+    gap = st.number_input("Air gap between panes (mm)", 3.0, 60.0, 12.0, 1.0, key="glazing_gap") if layers == 2 else 12.0
+    st.caption("Both panes use the selected glass material. Spacer and seals are not included in CAD.")
     absorber = st.number_input("Absorber (mm)", 0.5, 10.0, 2.0, 0.5)
     reflector_thickness = st.number_input("Reflector thickness (mm)", 0.5, 10.0, 2.0, 0.5)
     angle = st.slider("Reflector angle (degrees above horizontal)", 5, 90, 60)
@@ -41,7 +45,7 @@ with st.sidebar:
 
 design = BoxDesign(length=length, width=width, height=height,
                    insulation=insulation, glass=glass, absorber=absorber,
-                   reflector_thickness=reflector_thickness, reflector_angle=angle)
+                   reflector_thickness=reflector_thickness, reflector_angle=angle, glazing_layers=layers, glazing_gap_mm=gap)
 a,b,c = st.columns(3)
 a.metric("Aperture area", f"{design.aperture_area_m2:.3f} m²")
 b.metric("Nominal cavity volume", f"{design.cavity_volume_m3*1000:.1f} L")
@@ -83,6 +87,7 @@ with st.expander("Property provenance and limitations"):
                 st.markdown(f"- {prop.replace('_',' ')}: {datum['basis']} ([source]({datum['source_url']}))")
 st.caption("Missing values are not zero. Solar reflectance is not mirror interception efficiency. Material suitability, thermal shock and fire safety are not certified.")
 st.subheader("Solar radiation")
+st.caption(f"{layers} glazing pane(s); optical transmission uses sequential identical-pane attenuation without interreflection.")
 st.caption("Single-time optical estimate • ideal single-bounce reflector • not a weather forecast or temperature simulation")
 with st.expander("Site, time and optical inputs", expanded=True):
     sitecols = st.columns(3)
@@ -142,8 +147,11 @@ with st.expander("Thermal boundary conditions and load", expanded=True):
     gm=MATERIALS[materials["glass"]]
     glass_ref=gm.solar_absorptance
     glass_a=st.slider("Glass solar absorptance (assumed if not measured)",0.0,float(1-gm.solar_transmittance.value),float(glass_ref.value if glass_ref else .04),0.001,key=f"thermal_glass_{gm.label}")
+    nu=st.number_input("Assumed air-gap Nusselt number",1.0,15.0,2.0,0.1,key="gap_nusselt") if layers==2 else 2.0
+    if layers==2:
+        st.caption("Gap conductance = Nu × 0.026 / gap (W/m² K), plus longwave exchange. Nu is an uncalibrated scenario input, not an airflow correlation.")
     st.caption("Pot mass 0.4 kg, cp 900 J/kg K, exposed area 0.08 m²; contact 1 W/K; pot-water coupling 5 W/K; plate-glass view-factor proxy 0.5; exterior h = 5 + 4 wind. These are illustrative assumptions, not fitted correlations.")
-thermal_signature=(design,tuple(materials.items()),lat,lon,alt,day,clock,offset,rear,sky,dni,dhi,specular,hours,ambient,initial,wind,load,boil,hi,delivery,sky_delta,glass_a)
+thermal_signature=(design,tuple(materials.items()),lat,lon,alt,day,clock,offset,rear,sky,dni,dhi,specular,hours,ambient,initial,wind,load,boil,hi,delivery,sky_delta,glass_a,nu)
 if st.button("Run thermal simulation",key="run_thermal"):
     st.session_state.pop("thermal_result",None)
     try:
@@ -154,7 +162,7 @@ if st.button("Run thermal simulation",key="run_thermal"):
             inp=ThermalInputs(ambient_C=ambient,initial_C=initial,wind_m_s=wind,
                 water_kg=load,boiling_C=boil,h_inside_W_m2K=hi,
                 absorber_delivery_fraction=delivery,sky_depression_K=sky_delta,
-                glass_absorptance_override=glass_a)
+                glass_absorptance_override=glass_a,gap_nusselt_assumed=nu)
             start=datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset)))
             seconds,watts=solar_profile(design,materials,lat,lon,alt,start,hours*3600,rear,dni,dhi,specular)
             series,summary=simulate(design,materials,inp,seconds,watts)
@@ -184,7 +192,7 @@ if result is not None and result[0]==thermal_signature:
     st.download_button("Download thermal metadata",json.dumps(metadata,indent=2),"SolarCookLab-thermal.json","application/json")
 st.caption("No evaporation, food cooking kinetics, spatial temperature fields, CFD or experimental validation. Water gain/aperture energy is a model diagnostic, not standardized cooking efficiency.")
 st.subheader("Export design")
-st.caption("Assembly STEP, four component STL files and design.json. Exports include every component regardless of viewer visibility.")
+st.caption("Assembly STEP, four component STL files (glazing contains both panes if selected) and design.json. Exports include every component regardless of viewer visibility.")
 signature = (design, tuple(materials.items()))
 if st.button("Prepare CAD download", type="primary"):
     with st.spinner("Exporting CAD"):

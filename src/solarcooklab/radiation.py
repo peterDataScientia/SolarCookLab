@@ -72,7 +72,7 @@ def optical_power(design: BoxDesign, sun: SolarConditions, materials,
     glass = MATERIALS[materials["glass"]]
     mirror = MATERIALS[materials["reflector"]]
     absorber = MATERIALS[materials["absorber"]]
-    tau = glass.solar_transmittance.value
+    tau = glass.solar_transmittance.value ** design.glazing_layers
     rho = mirror.solar_reflectance.value
     alpha = absorber.solar_absorptance.value
     if specular_fraction is None:
@@ -132,7 +132,9 @@ def optical_power(design: BoxDesign, sun: SolarConditions, materials,
         "total_aperture_W": float(total),
         "transmitted_W": float(total*tau),
         "absorber_potential_W": float(total*tau*alpha),
-        "glass_transmittance": tau, "absorber_absorptance": alpha,
+        "glass_transmittance": tau,
+        "glazing_layers": design.glazing_layers,
+        "glazing_optical_model": "sequential identical panes; no interreflection", "absorber_absorptance": alpha,
         "specular_reflectance_assumed": specular_fraction,
         "samples_per_axis": samples,
         "absorber_potential_is_upper_bound_within_model": True,

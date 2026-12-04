@@ -61,3 +61,17 @@ def test_thermal_ui():
     assert not app.exception
     assert not app.error
     assert len(app.get("download_button"))==3
+
+
+def test_double_glazing_ui():
+    from streamlit.testing.v1 import AppTest
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=90)
+    app.run()
+    app.radio(key="glazing_configuration").set_value("Double glazing").run()
+    app.number_input(key="glazing_gap").set_value(40.).run()
+    assert not app.exception
+    assert app.metric[2].value == "600 × 600 × 348 mm"
+    app.number_input(key="thermal_hours").set_value(.25).run()
+    app.button(key="run_thermal").click().run()
+    assert not app.exception
+    assert not app.error

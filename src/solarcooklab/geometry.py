@@ -17,11 +17,15 @@ class BoxDesign:
     absorber: float = 2.0
     reflector_thickness: float = 2.0
     reflector_angle: float = 60.0
+    glazing_layers: int = 1
+    glazing_gap_mm: float = 12.0
 
     def __post_init__(self):
         for name, value in asdict(self).items():
             if not isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
+        if type(self.glazing_layers) is not int or self.glazing_layers not in (1, 2):
+            raise ValueError('Glazing layers must be 1 or 2')
         if self.absorber >= self.height:
             raise ValueError("Absorber must fit within the cavity")
         if not 0 < self.reflector_angle <= 90:
@@ -36,10 +40,14 @@ class BoxDesign:
         return self.length * self.width * self.height / 1e9
 
     @property
+    def glazing_height_mm(self):
+        return self.glazing_layers*self.glass+(self.glazing_layers-1)*self.glazing_gap_mm
+
+    @property
     def outer_dimensions_mm(self):
         return (self.length + 2*self.insulation,
                 self.width + 2*self.insulation,
-                self.height + self.insulation + self.glass)
+                self.height + self.insulation + self.glazing_height_mm)
 
 
 def build_components(design: BoxDesign):
@@ -63,10 +71,16 @@ def build_components(design: BoxDesign):
     absorber = block(l, w, d.absorber, (0, 0, 0))
     glass = block(l+2*t, w+2*t, d.glass, (0, 0, h))
 
+    if d.glazing_layers == 2:
+        outer_glass = block(l+2*t, w+2*t, d.glass, (0, 0, h+d.glass+d.glazing_gap_mm))
+        # Two disconnected solids in a single glazing component for backward-compatible
+        # material selection and export. Spacer/frame is not part of the CAD.
+        glass = cq.Workplane("XY").newObject([cq.Compound.makeCompound([glass.val(), outer_glass.val()])])
+
     # Rear hinge along x; reflector extends toward positive y.
     reflector = (block(l+2*t, w, d.reflector_thickness, (0, w/2, 0))
                  .rotate((0, 0, 0), (1, 0, 0), d.reflector_angle)
-                 .translate((0, w/2+t+d.reflector_thickness, h+d.glass)))
+                 .translate((0, w/2+t+d.reflector_thickness, h+d.glazing_height_mm)))
 
     return {"insulation": insulation, "absorber": absorber,
             "glass": glass, "reflector": reflector}
@@ -89,6 +103,7 @@ def export_design(design: BoxDesign, output_dir):
         cq.exporters.export(part, str(root / f"{name}.stl"))
     assembly.save(str(root / "solar_box_cooker.step"))
     manifest = {"parameters_mm_except_angle_deg": asdict(design),
+                "glazing": {"layers": design.glazing_layers, "pane_thickness_mm": design.glass, "air_gap_mm": design.glazing_gap_mm if design.glazing_layers == 2 else 0, "frame_included": False},
                 "aperture_area_m2": design.aperture_area_m2,
                 "cavity_volume_m3": design.cavity_volume_m3,
                 "outer_box_dimensions_mm": design.outer_dimensions_mm,

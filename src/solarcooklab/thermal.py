@@ -29,6 +29,8 @@ class ThermalInputs:
     plate_glass_view_factor: float = .5
     absorber_delivery_fraction: float = .8
     glass_absorptance_override: float | None = None
+    gap_nusselt_assumed: float = 2.0
+    gap_air_k_W_mK: float = 0.026
 
     def __post_init__(self):
         if not all(isfinite(v) for v in asdict(self).values() if v is not None):
@@ -39,6 +41,8 @@ class ThermalInputs:
                self.h_outside_base_W_m2K,self.wind_coefficient,self.pot_contact_W_K,
                self.pot_water_W_K) < 0:
             raise ValueError("Negative thermal coefficient or mass")
+        if self.gap_nusselt_assumed < 1 or self.gap_air_k_W_mK <= 0:
+            raise ValueError("Gap Nusselt number must be >=1 and conductivity positive")
         if min(self.pot_kg,self.pot_cp_J_kgK,self.pot_area_m2) <= 0:
             raise ValueError("Pot properties must be positive")
         if not 50 <= self.boiling_C <= 110:
@@ -116,7 +120,12 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     tau=m["glass"].solar_transmittance.value
     if glass_alpha+tau>1+1e-12:
         raise ValueError("Glass absorptance plus transmittance exceeds one")
-    plate_fraction=tau*m["absorber"].solar_absorptance.value*u.absorber_delivery_fraction
+    double=d.glazing_layers==2
+    tau_system=tau**d.glazing_layers
+    glass_inner_fraction=glass_alpha*tau if double else glass_alpha
+    glass_outer_fraction=glass_alpha if double else 0.
+    glass_total_fraction=glass_inner_fraction+glass_outer_fraction
+    plate_fraction=tau_system*m["absorber"].solar_absorptance.value*u.absorber_delivery_fraction
     names=["glass","absorber","air","insulation"]
     air_volume=A*(h-b)-u.water_kg/1000.
     if air_volume<=0:
@@ -128,7 +137,11 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     if loaded:
         names+=["pot","water"]
         C += [u.pot_kg*u.pot_cp_J_kgK,u.water_kg*4186.]
+    if double:
+        names+=["outer_glass"]
+        C += [capacity("glass",Ao*g)]
     C=np.asarray(C)
+    outer_index=len(C)-1 if double else 0
     hi=u.h_inside_W_m2K
     ho=u.h_outside_base_W_m2K+u.wind_coefficient*u.wind_m_s
     k=m["insulation"].conductivity.value
@@ -142,6 +155,8 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     effective_eps=1/(1/eg+1/eb-1)
     rad_factor=SIGMA*A*u.plate_glass_view_factor*effective_eps
     sky_factor=SIGMA*Ao*eg
+    gap_G=Ao*u.gap_air_k_W_mK*u.gap_nusselt_assumed/(d.glazing_gap_mm/1000.) if double else 0.
+    gap_rad=SIGMA*Ao/(2/eg-1) if double else 0.
     ambient=u.ambient_C+273.15; sky=ambient-u.sky_depression_K
     n=len(C); initial=np.full(n,u.initial_C+273.15)
     # Last states integrate aperture input, model absorbed input, signed external losses.
@@ -149,16 +164,20 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         T=y[:n]
         incident=float(np.interp(sec,t,q))
         heat=np.zeros(n)
-        heat[0]=incident*glass_alpha; heat[1]=incident*plate_fraction
+        heat[0]=incident*glass_inner_fraction; heat[1]=incident*plate_fraction
+        if double:
+            heat[outer_index]=incident*glass_outer_fraction
+            gap_flow=gap_G*(T[0]-T[outer_index])+gap_rad*(T[0]**4-T[outer_index]**4)
+            heat[0]-=gap_flow; heat[outer_index]+=gap_flow
         for i,j,G in edges:
             flow=G*(T[i]-T[j])
             heat[i]-=flow; heat[j]+=flow
         flow=rad_factor*(T[1]**4-T[0]**4)
         heat[1]-=flow; heat[0]+=flow
-        glass_loss=ho*Ao*(T[0]-ambient)+sky_factor*(T[0]**4-sky**4)
+        glass_loss=ho*Ao*(T[outer_index]-ambient)+sky_factor*(T[outer_index]**4-sky**4)
         wall_loss=wall_external*(T[3]-ambient)
-        heat[0]-=glass_loss; heat[3]-=wall_loss
-        return np.r_[heat/C,incident,incident*(glass_alpha+plate_fraction),glass_loss+wall_loss]
+        heat[outer_index]-=glass_loss; heat[3]-=wall_loss
+        return np.r_[heat/C,incident,incident*(glass_total_fraction+plate_fraction),glass_loss+wall_loss]
 
     def boil(sec,y):
         return y[5]-(u.boiling_C+273.15)
@@ -181,7 +200,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     series.update({"incident_energy_J":Y[n],"absorbed_energy_J":Y[n+1],
                    "signed_external_loss_J":Y[n+2],"stored_energy_J":stored,
                    "energy_residual_J":residual})
-    water_gain=float(C[-1]*(Y[n-1,-1]-initial[-1])) if loaded else None
+    water_gain=float(C[5]*(Y[5,-1]-initial[5])) if loaded else None
     summary={"model_version":MODEL_VERSION,"validated":False,"duration_s":end,
              "boiling_reached":reached,"boiling_time_s":end if reached else None,
              "final_temperature_C":dict(zip(names,map(float,temperature[-1]))),
@@ -191,9 +210,12 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "water_sensible_gain_J":water_gain,
              "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
              "capacities_J_K":dict(zip(names,map(float,C))),
-             "glass_absorptance_used":glass_alpha,"absorber_fraction_of_aperture":plate_fraction,
-             "unallocated_optical_fraction":1-glass_alpha-plate_fraction,
+             "glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
+             "glazing_system_transmittance":tau_system,"glass_inner_absorbed_fraction":glass_inner_fraction,
+             "glass_outer_absorbed_fraction":glass_outer_fraction,"absorber_fraction_of_aperture":plate_fraction,
+             "unallocated_optical_fraction":1-glass_total_fraction-plate_fraction,
              "coefficients":{"inside_h_W_m2K":hi,"outside_h_W_m2K":ho,"wall_external_W_K":wall_external,
                              "linear_edges_W_K":[[names[i],names[j],G] for i,j,G in edges],
+                             "gap_conductance_W_K":gap_G,"gap_radiation_W_K4":gap_rad,
                              "plate_glass_radiation_W_K4":rad_factor,"glass_sky_radiation_W_K4":sky_factor}}
     return series,summary

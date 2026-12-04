@@ -14,6 +14,8 @@ def main(argv=None):
                  "absorber", "reflector_thickness", "reflector_angle"):
         design.add_argument("--"+name.replace("_", "-"), type=float,
                             default=getattr(defaults, name))
+    design.add_argument("--glazing-layers", type=int, choices=[1,2], default=1)
+    design.add_argument("--glazing-gap-mm", type=float, default=12.)
     design.add_argument("--output", default="results")
     args = vars(parser.parse_args(argv))
     args.pop("command")

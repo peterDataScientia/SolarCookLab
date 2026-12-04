@@ -73,7 +73,7 @@ def glazing_plot(rows):
         values=[r["boiling_time_s"]/60 if all_boil else r["water_final_C"] if loaded else r["absorber_final_C"] for r in rows]
         bars=ax.barh(labels,values,color=["#15816B" if r["within_gap_screening"] else "#A4AAB2" for r in rows])
         ax.bar_label(bars,fmt="%.1f",padding=4,fontsize=10)
-        ax.set_xlim(0,max(max(values)*1.17,1)); ax.invert_yaxis()
+        ax.set_xlim(min(0,min(values)*1.17),max(max(values)*1.17,1)); ax.invert_yaxis()
         style_axes(ax,xlabel="Time to threshold [min]" if all_boil else "Final water temperature [°C]" if loaded else "Final absorber temperature [°C]",ylabel="Glazing")
         legend_bold(ax,handles=[Line2D([0],[0],color="#15816B",lw=6,label="Passes gap screening"),Line2D([0],[0],color="#A4AAB2",lw=6,label="Exploratory")],loc="upper left",bbox_to_anchor=(0,1.17),ncol=2)
         return fig

@@ -72,7 +72,7 @@ with options:
     st.subheader("Display")
     visible = [name for name in MATERIAL_CHOICES
                if st.checkbox(name.title(), value=True, key=f"show_{name}")]
-    opacity = st.slider("Glass opacity", 0.05, 1.0, 0.25, 0.05)
+    opacity = st.slider("Glass opacity", 0.05, 1.0, 0.15, 0.05)
     zoom=st.slider("Fit / zoom",.7,1.6,1.0,.05,key="cad_zoom")
     camera=st.selectbox("Camera",["Isometric","Front","Rear","Right","Left","Top"],key="cad_camera")
     mode=st.radio("Assembly view",["Assembled","Exploded","Section (X = 0)"],key="cad_mode")

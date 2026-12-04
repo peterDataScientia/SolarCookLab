@@ -7,6 +7,9 @@ import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from figentra import apply_style,style_axes,legend_bold,save_figure
+from solarcooklab.figures import COLORS,LABELS
+apply_style()
 from solarcooklab.geometry import BoxDesign
 from solarcooklab.materials import MATERIAL_CHOICES
 from solarcooklab.thermal import ThermalInputs, solar_profile, simulate
@@ -40,22 +43,21 @@ for label,u in [("loaded",inputs),("empty",replace(inputs,water_kg=0))]:
     assert np.all(frame.aperture_W>=0)
     ax=axes[0,0 if label=="loaded" else 1]
     for k in frame:
-        if k.endswith("_C"):
-            ax.plot(frame.time_s/60,frame[k],label=k[:-2].title())
+        if k in COLORS:
+            ax.plot(frame.time_s/60,frame[k],label=LABELS[k],color=COLORS[k],lw=2,ls="--" if k=="ambient_C" else "-")
     ax.set(title=f"{label.title()} cooker",xlabel="Time (min)",ylabel="Temperature (°C)")
-    ax.legend(fontsize=8); ax.grid(alpha=.25)
+    style_axes(ax,xlabel="Time [min]",ylabel="Temperature [°C]"); legend_bold(ax,ncol=2)
     if label=="loaded":
         for k,legend in [("absorbed_energy_J","Absorbed"),("signed_external_loss_J","Net external loss"),("stored_energy_J","Stored")]:
             axes[1,1].plot(frame.time_s/60,frame[k]/1000,label=legend)
         axes[1,1].set(title="Loaded cooker energy budget",xlabel="Time (min)",ylabel="Energy (kJ)")
-        axes[1,1].legend(fontsize=8);axes[1,1].grid(alpha=.25)
+        style_axes(axes[1,1],xlabel="Time [min]",ylabel="Energy [kJ]");legend_bold(axes[1,1])
 axes[1,0].plot(t/60,q,label="5 min / 48 rays per axis")
 axes[1,0].plot(t2/60,q2,"--",label="2.5 min / 96 rays per axis")
 axes[1,0].set(title="Incident aperture power",xlabel="Time (min)",ylabel="Power (W)")
-axes[1,0].legend(fontsize=8);axes[1,0].grid(alpha=.25)
+style_axes(axes[1,0],xlabel="Time [min]",ylabel="Power [W]");legend_bold(axes[1,0])
 fig.suptitle("SolarCookLab | synthetic clear-sky benchmark (unvalidated)")
-fig.savefig(root/"benchmark.png",dpi=180)
-plt.close(fig)
+save_figure(fig,"benchmark",output_dir=root,close=True)
 pd.DataFrame({"time_s":t,"aperture_W":q}).to_csv(root/"solar_profile.csv",index=False)
 (root/"summary.json").write_text(json.dumps(metadata,indent=2,allow_nan=False)+"\n")
 print("BENCHMARK_SUMMARY="+json.dumps(metadata,allow_nan=False))

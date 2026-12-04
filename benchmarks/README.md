@@ -1,0 +1,3 @@
+# Reference case
+
+Run `python benchmarks/reference_case.py` after installing `.[web]`. Generates CSV, JSON and a PNG in results/benchmark. The 600 × 600 × 250 mm geometry is the selected illustrative case. Three-hour clear-sky Iringa-area scenario, starting at 11:00 EAT on 4 December 2026. Loaded and empty cases, same thermal assumptions otherwise. Compare baseline and finer optical/time resolution; compare final temperatures at the reported end times (which can differ if boiling stops a run). These are synthetic numerical benchmarks, not measured data or experimental validation.

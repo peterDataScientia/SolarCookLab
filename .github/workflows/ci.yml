@@ -50,6 +50,8 @@ jobs:
         run: python -m pytest -v tests/test_studio.py
       - name: Generate reference CAD
         run: solarcooklab design --output results
+      - name: Run synthetic thermal benchmark
+        run: python benchmarks/reference_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

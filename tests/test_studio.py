@@ -75,3 +75,19 @@ def test_double_glazing_ui():
     app.button(key="run_thermal").click().run()
     assert not app.exception
     assert not app.error
+
+
+def test_optimization_ui():
+    from streamlit.testing.v1 import AppTest
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=90).run()
+    app.number_input(key="thermal_hours").set_value(.25).run()
+    app.radio(key="opt_mode").set_value("Power at selected time").run()
+    app.selectbox(key="opt_angle_step").set_value(15).run()
+    app.selectbox(key="opt_az_step").set_value(45).run()
+    app.button(key="run_optimization").click().run()
+    assert not app.exception
+    assert not app.error
+    assert len(app.get("download_button"))==3
+    app.button(key="apply_optimum").click().run()
+    assert not app.exception
+    assert not app.error

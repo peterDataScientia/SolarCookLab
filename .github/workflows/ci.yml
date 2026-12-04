@@ -58,6 +58,8 @@ jobs:
         run: solarcooklab design --output results
       - name: Run synthetic thermal benchmark
         run: python benchmarks/reference_case.py
+      - name: Run design optimization benchmark
+        run: python benchmarks/optimization_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

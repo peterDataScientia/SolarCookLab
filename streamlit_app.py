@@ -47,7 +47,7 @@ with st.sidebar:
     st.caption("Both panes use the selected glass material. Spacer and seals are not included in CAD.")
     absorber = st.number_input("Absorber (mm)", 0.5, 10.0, 2.0, 0.5)
     reflector_thickness = st.number_input("Reflector thickness (mm)", 0.5, 10.0, 2.0, 0.5)
-    angle = st.slider("Reflector angle (degrees above horizontal)", 5, 90, 60)
+    angle = st.slider("Reflector angle (degrees above horizontal)", 5, 90, 60, key="reflector_tilt")
     st.header("Materials")
     materials = {name: st.selectbox(name.title(), choices)
                  for name, choices in MATERIAL_CHOICES.items()}
@@ -108,7 +108,7 @@ with st.expander("Site, time and optical inputs", expanded=True):
     day = timecols[0].date_input("Date", date(2026,12,4))
     clock = timecols[1].time_input("Local time", time(12,0))
     offset = timecols[2].number_input("UTC offset (hours)", -12.0, 14.0, 3.0, 0.25)
-    rear = st.slider("Rear reflector azimuth (° clockwise from north)", 0, 360, 0)
+    rear = st.slider("Rear reflector azimuth (° clockwise from north)", 0, 360, 0, key="rear_azimuth")
     sky = st.radio("Irradiance source", ["Clear-sky estimate", "Manual DNI / DHI"], horizontal=True)
     dni = dhi = None
     if sky == "Manual DNI / DHI":
@@ -201,6 +201,86 @@ if result is not None and result[0]==thermal_signature:
     st.download_button("Download thermal CSV",frame.to_csv(index=False),"SolarCookLab-thermal.csv","text/csv")
     st.download_button("Download thermal metadata",json.dumps(metadata,indent=2),"SolarCookLab-thermal.json","application/json")
 st.caption("No evaporation, food cooking kinetics, spatial temperature fields, CFD or experimental validation. Water gain/aperture energy is a model diagnostic, not standardized cooking efficiency.")
+st.subheader("Design optimization")
+st.caption("Bounded grid search • fixed reflector orientation • preliminary numerical model, not a certified design")
+with st.expander("Optimization settings",expanded=True):
+    opt_mode=st.radio("Reflector objective",["Energy over simulation period","Power at selected time"],key="opt_mode")
+    opt_step=st.selectbox("Angle grid (degrees)",[5,10,15],index=0,key="opt_angle_step")
+    opt_az=st.selectbox("Azimuth grid (degrees)",[15,30,45],index=0,key="opt_az_step")
+    opt_gaps=st.multiselect("Double glazing gaps to compare (mm)",[3,6,12,20,30,40,50,60],default=[6,12,20,40],key="opt_gaps")
+    st.caption("Searches reflector angle and rear azimuth, then compares glazing at the best optical orientation. Does not jointly optimize all variables. Coefficients remain unchanged, including assumed air-gap Nusselt number.")
+opt_signature=(thermal_signature,opt_mode,opt_step,opt_az,tuple(opt_gaps))
+if st.button("Run design optimization",key="run_optimization"):
+    st.session_state.pop("optimization_result",None)
+    try:
+        from solarcooklab.optimization import solar_schedule,optimize_reflector,compare_glazing
+        from solarcooklab.thermal import ThermalInputs
+        from dataclasses import replace,asdict
+        start=datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset)))
+        inp=ThermalInputs(ambient_C=ambient,initial_C=initial,wind_m_s=wind,
+            water_kg=load,boiling_C=boil,h_inside_W_m2K=hi,
+            absorber_delivery_fraction=delivery,sky_depression_K=sky_delta,
+            glass_absorptance_override=glass_a,gap_nusselt_assumed=nu)
+        with st.spinner("Searching reflector orientation and comparing glazing"):
+            ts,suns=solar_schedule(lat,lon,alt,start,hours*3600,dni,dhi,step_s=300.)
+            if opt_mode=="Power at selected time":
+                search_t,search_suns=ts[:1],suns[:1]
+            else:
+                search_t,search_suns=ts,suns
+            optical=optimize_reflector(design,materials,search_t,search_suns,rear,specular,
+                                       angle_step=opt_step,azimuth_step=opt_az)
+            best=optical["best"]
+            candidate=replace(design,reflector_angle=best["angle_deg"])
+            glazing_comparison=compare_glazing(candidate,materials,inp,ts,suns,best["rear_azimuth_deg"],
+                                              specular,gaps_mm=opt_gaps)
+            metadata={"design":asdict(design),"materials":materials,"thermal_inputs":asdict(inp),
+                      "site":{"latitude":lat,"longitude":lon,"altitude_m":alt,"start":start.isoformat(),
+                              "duration_s":hours*3600,"irradiance_source":sky,"dni":dni,"dhi":dhi,
+                              "specular_reflectance":specular},
+                      "radiation_step_s":300,"optical":optical,"glazing":glazing_comparison,
+                      "validated":False}
+            st.session_state["optimization_result"]=(opt_signature,metadata)
+    except (ValueError,RuntimeError) as exc:
+        st.error(str(exc))
+opt_result=st.session_state.get("optimization_result")
+if opt_result is not None and opt_result[0]==opt_signature:
+    import pandas as pd
+    _,opt_metadata=opt_result
+    optical=opt_metadata["optical"]; best=optical["best"]; base=optical["baseline"]
+    glazing_comparison=opt_metadata["glazing"]; gb=glazing_comparison["best"]
+    oc=st.columns(3)
+    oc[0].metric("Recommended tilt",f"{best['angle_deg']:g}°")
+    oc[1].metric("Recommended rear azimuth",f"{best['rear_azimuth_deg']:g}°")
+    factor=1/1000 if optical["objective"].endswith("_J") else 1
+    unit="kJ" if factor!=1 else "W"
+    oc[2].metric(f"Optical objective ({unit})",f"{best['score']*factor:.2f}",
+                 delta=f"{(best['score']-base['score'])*factor:.2f} {unit}")
+    st.caption(f"{optical['coarse_candidates']} coarse and {optical['refined_candidates']} refined candidates; baseline re-evaluated at refined resolution.")
+    coarse=pd.DataFrame(optical["coarse_ranking"])
+    st.plotly_chart(__import__("plotly.express",fromlist=["scatter"]).scatter(coarse,x="rear_azimuth_deg",y="angle_deg",color="score",color_continuous_scale="Viridis",labels={"score":optical["objective"]}),use_container_width=True)
+    st.dataframe(pd.DataFrame(optical["ranking"]),hide_index=True,use_container_width=True)
+    st.write("Glazing objective:",glazing_comparison["objective"])
+    st.write(f"Best tested glazing: {gb['glazing_layers']} pane(s), {gb['air_gap_mm']:g} mm gap")
+    st.dataframe(pd.DataFrame(glazing_comparison["ranking"]),hide_index=True,use_container_width=True)
+    def apply_optimum():
+        st.session_state["reflector_tilt"]=int(round(best["angle_deg"]))
+        st.session_state["rear_azimuth"]=int(round(best["rear_azimuth_deg"]))%360
+        st.session_state["glazing_configuration"]="Double glazing" if gb["glazing_layers"]==2 else "Single glazing"
+        if gb["glazing_layers"]==2:
+            st.session_state["glazing_gap"]=float(gb["air_gap_mm"])
+    st.button("Apply best tested design (rounded to 1°)",on_click=apply_optimum,key="apply_optimum")
+    st.download_button("Download optimization JSON",json.dumps(opt_metadata,indent=2),"SolarCookLab-optimization.json","application/json")
+    st.download_button("Download reflector ranking CSV",pd.DataFrame(optical["ranking"]).to_csv(index=False),"SolarCookLab-reflector-ranking.csv","text/csv")
+with st.expander("Interactive solar ray visualization"):
+    if st.checkbox("Show reflected ray paths",key="show_rays"):
+        from solarcooklab.optimization import ray_figure
+        try:
+            current_sun=site_conditions(lat,lon,alt,datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset))),rear,dni,dhi)
+            st.plotly_chart(ray_figure(design,current_sun),use_container_width=True)
+            st.caption("Sparse representative specular rays at selected time: green intersects aperture, red misses. This is not an internal cooker ray trace.")
+        except (ValueError,RuntimeError) as exc:
+            st.error(str(exc))
+st.warning("The design ranking is conditional on assumed optics, weather and heat-transfer coefficients. A wider gap is not necessarily better in reality: constant Nu omits gap-dependent convection. No experimental validation or manufacturing safety assessment.")
 st.subheader("Export design")
 st.caption("Assembly STEP, four component STL files (glazing contains both panes if selected) and design.json. Exports include every component regardless of viewer visibility.")
 signature = (design, tuple(materials.items()))

@@ -28,8 +28,8 @@ st.set_page_config(page_title="SolarCookLab | Design Studio", page_icon="☀️"
 
 
 @st.cache_data(max_entries=12, show_spinner=False)
-def cached_mesh(design, section=False):
-    return mesh_data(design, section=section)
+def cached_mesh(design):
+    return mesh_data(design)
 
 
 @st.cache_data(max_entries=8, show_spinner=False)
@@ -72,25 +72,13 @@ with options:
     st.subheader("Display")
     visible = [name for name in MATERIAL_CHOICES
                if st.checkbox(name.title(), value=True, key=f"show_{name}")]
-    opacity = st.slider("Glass opacity", 0.05, 1.0, 0.15, 0.05)
-    zoom=st.slider("Fit / zoom",.7,1.6,1.0,.05,key="cad_zoom")
-    camera=st.selectbox("Camera",["Isometric","Front","Rear","Right","Left","Top"],key="cad_camera")
-    mode=st.radio("Assembly view",["Assembled","Exploded","Section (X = 0)"],key="cad_mode")
-    theme=st.selectbox("Viewer background",["Light","Dark"],key="cad_theme")
-    edges=st.checkbox("CAD outlines",True,key="cad_edges")
-    axes=st.checkbox("Coordinate axes",False,key="cad_axes")
-    grid=st.checkbox("Grid",False,key="cad_grid")
-    dims=st.checkbox("Overall dimensions",False,key="cad_dimensions",disabled=mode!="Assembled")
-    st.caption("Drag to orbit; scroll to zoom. Camera uses orthographic projection. Exploded and section views do not change the design or CAD exports.")
+    opacity = st.slider("Glass opacity", 0.05, 1.0, 0.25, 0.05)
+    st.caption("Drag to orbit; scroll to zoom. Hide components to inspect the cavity.")
 with view:
     with st.spinner("Building CAD geometry"):
-        meshes = cached_mesh(design, mode=="Section (X = 0)")
-    fig=make_figure(meshes,visible,opacity,camera=camera,style=theme,edges=edges,
-                    axes=axes,grid=grid,exploded=mode=="Exploded",design=design,
-                    dimensions=dims,section=mode=="Section (X = 0)",zoom=zoom)
-    st.plotly_chart(fig,use_container_width=True,theme=None,config={"displaylogo":False,
-         "toImageButtonOptions":{"format":"png","filename":"SolarCookLab-CAD","width":1500,"height":1000,"scale":2}})
-    st.caption("CAD viewer • camera toolbar saves a high-resolution PNG • section is an actual half-solid cutaway; exploded offsets are illustrative.")
+        meshes = cached_mesh(design)
+    st.plotly_chart(make_figure(meshes, visible, opacity), use_container_width=True,theme=None,
+        config={"displaylogo":False,"toImageButtonOptions":{"format":"png","filename":"SolarCookLab-CAD","width":1500,"height":1000,"scale":2}})
 with st.expander("Dimensioned engineering sheet"):
     if st.checkbox("Show engineering sheet",key="cad_sheet"):
         show_figure("engineering_sheet",engineering_sheet(design))

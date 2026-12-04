@@ -2,7 +2,7 @@
 
 Python toolkit for parametric solar box cooker design and thermal simulation.
 
-**Status:** early development (0.2.0.dev2). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
+**Status:** early development (0.2.0.dev3). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
 
 ## Quick start
 
@@ -45,7 +45,7 @@ Double glazing now defaults to temperature-dependent [horizontal natural convect
 
 Portable scientific projects support time-dependent aperture power, ambient temperature and wind, project-local custom materials, and sequential stages. See [project workspace](docs/projects.md).
 
-The CAD viewer uses an explicit light theme by default, orthographic camera presets, actual straight B-rep edges, exploded assembly and x=0 solid cutaway, optional dimensions and browser PNG export. The visualization does not alter CAD exports or thermal physics. SVG vector export of the WebGL CAD view is not provided.
+The CAD viewer retains the original perspective camera, interactive rotation, coordinate axes, component visibility and glass opacity, with a white background and distinct material colors. Browser PNG export is available. CAD geometry and physics are unchanged.
 
 Scientific plots and engineering sheets use the released Figentra 0.1.2 package. The publication ZIP exports PNG at 600 dpi and PDF/SVG vector files. Interactive CAD and ray paths remain WebGL browser PNG exports. Engineering sheets derive from the current parametric rectangular geometry; no fabricated hardware or temperature contours.
 

@@ -7,10 +7,10 @@ from matplotlib.patches import Rectangle,Polygon
 from matplotlib.lines import Line2D
 from figentra import style_context,style_axes,legend_bold
 
-COLORS={"absorber_C":"#B43D32","water_C":"#1463A3","pot_C":"#7852A0","air_C":"#D18420",
+COLORS={"storage_C":"#8C4C24","absorber_C":"#B43D32","water_C":"#1463A3","pot_C":"#7852A0","air_C":"#D18420",
         "glass_C":"#138B86","outer_glass_C":"#547B94","insulation_C":"#79634D",
         "ambient_C":"#53606C"}
-LABELS={"absorber_C":"Absorber","water_C":"Water","pot_C":"Pot","air_C":"Cavity air",
+LABELS={"storage_C":"Storage (mean)","absorber_C":"Absorber","water_C":"Water","pot_C":"Pot","air_C":"Cavity air",
         "glass_C":"Inner glazing","outer_glass_C":"Outer glazing","insulation_C":"Insulation","ambient_C":"Ambient"}
 
 

@@ -50,7 +50,7 @@ class BoxDesign:
                 self.height + self.insulation + self.glazing_height_mm)
 
 
-def build_components(design: BoxDesign):
+def build_components(design: BoxDesign, storage=None):
     """Return named, non-overlapping solids (except shared interfaces)."""
     try:
         import cadquery as cq
@@ -68,7 +68,9 @@ def build_components(design: BoxDesign):
     outer = block(l+2*t, w+2*t, h+t, (0, 0, -t))
     cavity = block(l, w, h+1, (0, 0, 0))
     insulation = outer.cut(cavity)
-    absorber = block(l, w, d.absorber, (0, 0, 0))
+    depth=0 if storage is None else storage.thickness_mm
+    if storage is not None: storage.validate_design(d)
+    absorber = block(l, w, d.absorber, (0, 0, depth))
     glass = block(l+2*t, w+2*t, d.glass, (0, 0, h))
 
     if d.glazing_layers == 2:
@@ -82,22 +84,24 @@ def build_components(design: BoxDesign):
                  .rotate((0, 0, 0), (1, 0, 0), d.reflector_angle)
                  .translate((0, w/2+t+d.reflector_thickness, h+d.glazing_height_mm)))
 
-    return {"insulation": insulation, "absorber": absorber,
+    parts={"insulation": insulation, "absorber": absorber,
             "glass": glass, "reflector": reflector}
+    if storage is not None: parts["storage"]=block(l,w,depth,(0,0,0))
+    return parts
 
 
-def export_design(design: BoxDesign, output_dir):
+def export_design(design: BoxDesign, output_dir, storage=None):
     """Write assembly STEP, per-component STL and parameter manifest."""
     import cadquery as cq
 
-    parts = build_components(design)
+    parts = build_components(design,storage)
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     assembly = cq.Assembly(name="solar_box_cooker")
     colors = {"insulation": (0.65, 0.45, 0.25),
               "absorber": (0.12, 0.12, 0.12),
               "glass": (0.55, 0.80, 0.95),
-              "reflector": (0.80, 0.82, 0.85)}
+              "reflector": (0.80, 0.82, 0.85),"storage":(.42,.28,.20)}
     for name, part in parts.items():
         assembly.add(part, name=name, color=cq.Color(*colors[name]))
         cq.exporters.export(part, str(root / f"{name}.stl"))
@@ -110,6 +114,7 @@ def export_design(design: BoxDesign, output_dir):
                 "component_volumes_mm3": {
                     name: part.val().Volume() for name, part in parts.items()
                 }}
+    if storage is not None: manifest["storage"]=storage.record(design)
     (root / "design.json").write_text(json.dumps(manifest, indent=2)+"\n",
                                      encoding="utf-8")
     return root

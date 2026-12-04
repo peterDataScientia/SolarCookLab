@@ -7,6 +7,8 @@ from .geometry import BoxDesign
 from .materials import custom_material, selected_records
 from .thermal import ThermalInputs,simulate,solar_profile,MODEL_VERSION
 
+from .storage import StorageSpec
+
 SCHEMA_VERSION=1
 
 def _strict_json(text):
@@ -40,7 +42,7 @@ def _selection(data):
 
 def load_project(raw):
     data=_strict_json(raw) if isinstance(raw,(str,bytes)) else _strict_json(json.dumps(raw,allow_nan=False))
-    _keys(data,("schema_version","name","design","materials","thermal_inputs","stages"))
+    _keys(data,("schema_version","name","design","materials","thermal_inputs","stages"),("storage",))
     if type(data["schema_version"]) is not int or data["schema_version"]!=SCHEMA_VERSION:
         raise ValueError("Unsupported project schema")
     if not isinstance(data["name"],str) or not data["name"].strip():
@@ -48,6 +50,8 @@ def load_project(raw):
     if not isinstance(data["materials"],dict): raise ValueError("Materials must be an object")
     design=BoxDesign(**data["design"])
     selected_records(_selection(data["materials"]))
+    storage=StorageSpec(**data["storage"]) if data.get("storage") is not None else None
+    if storage is not None: storage.validate_design(design)
     inputs=ThermalInputs(**data["thermal_inputs"])
     if not isinstance(data["stages"],list) or not 1<=len(data["stages"])<=24:
         raise ValueError("Project requires 1–24 stages")
@@ -71,7 +75,7 @@ def load_project(raw):
         _keys(overrides,(),("water_kg","boiling_C","initial_C"))
         replace(inputs,**overrides)
         init=stage.get("initial_temperatures_C",{})
-        if not isinstance(init,dict) or any(k not in ("glass","absorber","air","insulation","pot","water","outer_glass") or isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) or not -50<=v<=300 for k,v in init.items()):
+        if not isinstance(init,dict) or any(k not in (("glass","absorber","air","insulation","pot","water","outer_glass")+(storage.names if storage else ())) or isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) or not -50<=v<=300 for k,v in init.items()):
             raise ValueError("Invalid initial temperatures")
     if total>7*86400: raise ValueError("Maximum project horizon is 7 days")
     data["design"]=asdict(design)
@@ -87,11 +91,13 @@ def run_project(project):
     design=BoxDesign(**p["design"])
     selection=_selection(p["materials"])
     base=ThermalInputs(**p["thermal_inputs"])
+    storage=StorageSpec(**p["storage"]) if p.get("storage") is not None else None
     results=[]; previous=None; elapsed=0.
     for index,stage in enumerate(p["stages"]):
         inputs=replace(base,**stage.get("thermal_overrides",{}))
         names={"glass","absorber","air","insulation"}
         if design.glazing_layers==2: names.add("outer_glass")
+        if storage is not None: names.update(storage.names)
         if inputs.water_kg>0: names.update(("pot","water"))
         init=stage.get("initial_temperatures_C",{})
         if set(init)-names: raise ValueError("Initial temperature supplied for inactive node")
@@ -105,7 +111,7 @@ def run_project(project):
         pr=stage["profile"]
         series,summary=simulate(design,selection,inputs,pr["time_s"],pr["aperture_W"],
                       ambient_profile_C=pr["ambient_C"],wind_profile_m_s=pr["wind_m_s"],
-                      initial_temperatures_C=init)
+                      initial_temperatures_C=init,storage=storage)
         results.append({"stage":index+1,"name":stage["name"],"start_s":elapsed,
                         "summary":summary,"series":{k:v.tolist() for k,v in series.items()}})
         elapsed+=summary["duration_s"]

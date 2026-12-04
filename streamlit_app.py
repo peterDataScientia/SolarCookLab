@@ -324,6 +324,16 @@ st.caption("The model omits the cooking vessel, hinges, seals and structural cla
 from solarcooklab.project_ui import render_project_workbench
 render_project_workbench(show_figure)
 
+from solarcooklab.storage_ui import render_storage
+from solarcooklab.thermal import ThermalInputs
+tes_inputs=ThermalInputs(ambient_C=ambient,initial_C=initial,wind_m_s=wind,
+    water_kg=0,boiling_C=boil,h_inside_W_m2K=hi,absorber_delivery_fraction=delivery,
+    sky_depression_K=sky_delta,glass_absorptance_override=glass_a,gap_model=gap_model,
+    gap_nusselt_assumed=nu,air_pressure_pa=pressure)
+render_storage(design,materials,dict(latitude=lat,longitude=lon,altitude_m=alt,
+    start=datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset))).isoformat(),
+    rear_azimuth_deg=rear,dni=dni,dhi=dhi,specular_fraction=specular),tes_inputs,show_figure)
+
 st.subheader("Publication figures")
 st.caption("Figentra 0.1.2 • PNG 600 dpi • PDF and SVG vectors for scientific plots and engineering sheet. Interactive WebGL views use browser PNG export.")
 if st.checkbox("Enable publication figure ZIP",key="publication_export"):

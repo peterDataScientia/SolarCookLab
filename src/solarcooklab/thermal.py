@@ -8,7 +8,7 @@ from .radiation import SolarConditions, optical_power
 from .convection import gap_state
 
 SIGMA = 5.670374419e-8
-MODEL_VERSION = "0.3.0"
+MODEL_VERSION = "0.4.0"
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ def solar_profile(design, materials, latitude, longitude, altitude_m, start,
 
 def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              rtol=1e-7, atol=1e-8, max_step_s=120., *, ambient_profile_C=None,
-             wind_profile_m_s=None, initial_temperatures_C=None):
+             wind_profile_m_s=None, initial_temperatures_C=None, storage=None):
     """Integrate sensible heating until user-specified boiling threshold.
 
     The input profile is aperture incident power, not absorbed or transmitted power.
@@ -119,7 +119,9 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     ambient_arr=boundary(ambient_profile_C,u.ambient_C,-50,80,"ambient")
     wind_arr=boundary(wind_profile_m_s,u.wind_m_s,0,100,"wind")
     l,w,h,ins,g,b = (x/1000 for x in (d.length,d.width,d.height,d.insulation,d.glass,d.absorber))
-    A=l*w; Ao=(l+2*ins)*(w+2*ins); sides=2*(l+w)*h
+    depth=0. if storage is None else storage.thickness_mm/1000
+    if storage is not None: storage.validate_design(d)
+    A=l*w; Ao=(l+2*ins)*(w+2*ins); sides=2*(l+w)*(h-depth)
     outer_sides=2*(l+w+4*ins)*(h+ins)
     m={k:resolve_material(k,v) for k,v in materials.items()}
     def capacity(k,vol):
@@ -140,7 +142,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     glass_total_fraction=glass_inner_fraction+glass_outer_fraction
     plate_fraction=tau_system*m["absorber"].solar_absorptance.value*u.absorber_delivery_fraction
     names=["glass","absorber","air","insulation"]
-    air_volume=A*(h-b)-u.water_kg/1000.
+    air_volume=A*(h-b-depth)-u.water_kg/1000.
     if air_volume<=0:
         raise ValueError("Water load exceeds cavity air volume")
     # Air heat capacity uses fixed nominal density, not a pressure-dependent fluid model.
@@ -153,14 +155,28 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     if double:
         names+=["outer_glass"]
         C += [capacity("glass",Ao*g)]
-    C=np.asarray(C)
     outer_index=len(C)-1 if double else 0
+    storage_start=len(C)
+    if storage is not None:
+        names.extend(storage.names)
+        C.extend([storage.mass(d)*storage.cp_J_kgK/storage.cells]*storage.cells)
+    C=np.asarray(C)
     hi=u.h_inside_W_m2K
     ho=u.h_outside_base_W_m2K+u.wind_coefficient*u.wind_m_s
     k=m["insulation"].conductivity.value
     edges=[(0,2,hi*A),(1,2,hi*A),
            (1,3,k*A/(ins/2)),
            (2,3,sides/(1/hi+ins/(2*k)) if hi else 0.)]
+    if storage is not None:
+        # Replace the direct absorber-floor edge by a 1D slab resistance network.
+        edges=[edge for edge in edges if edge[:2]!=(1,3)]
+        dx=depth/storage.cells
+        ks=storage.conductivity_W_mK
+        Gtop=A/(storage.upper_contact_m2K_W+dx/(2*ks))
+        Gbottom=A/(storage.lower_contact_m2K_W+dx/(2*ks)+ins/(2*k))
+        edges.append((1,storage_start,Gtop))
+        edges.extend((j,j+1,A*ks/dx) for j in range(storage_start,storage_start+storage.cells-1))
+        edges.append((storage_start+storage.cells-1,3,Gbottom))
     if loaded:
         edges += [(1,4,u.pot_contact_W_K),(2,4,hi*u.pot_area_m2),(4,5,u.pot_water_W_K)]
     wall_external=(Ao+outer_sides)/(ins/(2*k)+1/ho) if ho else 0.
@@ -207,13 +223,18 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         glass_loss=ho*Ao*(T[outer_index]-ambient)+sky_factor*(T[outer_index]**4-sky**4)
         wall_loss=wall_external*(T[3]-ambient)
         heat[outer_index]-=glass_loss; heat[3]-=wall_loss
-        return np.r_[heat/C,incident,incident*(glass_total_fraction+plate_fraction),glass_loss+wall_loss]
+        ledger=[incident,incident*(glass_total_fraction+plate_fraction),glass_loss+wall_loss]
+        if storage is not None:
+            top=Gtop*(T[1]-T[storage_start])
+            bottom=Gbottom*(T[storage_start+storage.cells-1]-T[3])
+            ledger.extend([max(top,0.),max(-top,0.),bottom])
+        return np.r_[heat/C,ledger]
 
     def boil(sec,y):
         return y[5]-(u.boiling_C+273.15)
     boil.terminal=True
     boil.direction=1
-    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,0.,0.,0.],method="Radau",
+    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,np.zeros(6 if storage is not None else 3)],method="Radau",
                   dense_output=True,events=boil if loaded else None,
                   rtol=rtol,atol=atol,max_step=min(max_step_s,float(np.min(np.diff(t)))))
     if not sol.success:
@@ -231,6 +252,23 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     series.update({"incident_energy_J":Y[n],"absorbed_energy_J":Y[n+1],
                    "signed_external_loss_J":Y[n+2],"stored_energy_J":stored,
                    "energy_residual_J":residual})
+    storage_diagnostics=None
+    if storage is not None:
+        sl=slice(storage_start,storage_start+storage.cells)
+        avg=temperature[:,sl].mean(axis=1)
+        change=C[sl]@(Y[sl]-initial[sl,None])
+        series["storage_C"]=avg
+        series["storage_energy_change_J"]=change
+        series["storage_charge_J"]=Y[n+3]
+        series["storage_return_to_absorber_J"]=Y[n+4]
+        series["storage_net_to_insulation_J"]=Y[n+5]
+        series["storage_energy_residual_J"]=Y[n+3]-Y[n+4]-Y[n+5]-change
+        storage_diagnostics={**storage.record(d),"initial_mean_C":float(avg[0]),"final_mean_C":float(avg[-1]),
+          "peak_sampled_mean_C":float(np.max(avg)),"net_energy_change_J":float(change[-1]),
+          "gross_charge_from_absorber_J":float(Y[n+3,-1]),"gross_return_to_absorber_J":float(Y[n+4,-1]),
+          "net_heat_to_insulation_J":float(Y[n+5,-1]),
+          "max_abs_storage_residual_J":float(np.max(np.abs(series["storage_energy_residual_J"]))),
+          "max_sampled_gradient_K":float(np.max(np.ptp(temperature[:,sl],axis=1)))}
     gap_diagnostics=None
     gap_G=0.
     if double:
@@ -263,7 +301,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "water_sensible_gain_J":water_gain,
              "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
              "capacities_J_K":dict(zip(names,map(float,C))),
-             "gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
+             "storage_diagnostics":storage_diagnostics,"gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
              "glazing_system_transmittance":tau_system,"glass_inner_absorbed_fraction":glass_inner_fraction,
              "glass_outer_absorbed_fraction":glass_outer_fraction,"absorber_fraction_of_aperture":plate_fraction,
              "unallocated_optical_fraction":1-glass_total_fraction-plate_fraction,

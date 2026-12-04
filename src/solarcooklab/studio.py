@@ -13,14 +13,15 @@ COMPONENT_STYLE = {
     "absorber": ("#233C52", 1.0),
     "glass": ("#55C5ED", 0.25),
     "reflector": ("#BFCFDF", 1.0),
+    "storage": ("#915F40", 1.0),
 }
 from .materials import MATERIAL_CHOICES, selected_records, component_estimates, DATABASE_VERSION
 
 
-def mesh_data(design: BoxDesign):
+def mesh_data(design: BoxDesign, storage=None):
     """Tessellate actual CAD solids; coordinates are millimetres."""
     result = {}
-    for name, part in build_components(design).items():
+    for name, part in build_components(design,storage).items():
         vertices, triangles = part.val().tessellate(0.1)
         result[name] = {
             "vertices": [list(v.toTuple()) for v in vertices],
@@ -81,21 +82,21 @@ def make_figure(meshes, visible, glass_opacity=0.25):
     return fig
 
 
-def export_zip(design: BoxDesign, materials):
+def export_zip(design: BoxDesign, materials, storage=None):
     """Export exact CAD solids and traceable reference material properties."""
     if set(materials) != set(MATERIAL_CHOICES):
         raise ValueError("Select a material for every component")
     records=selected_records(materials)
     buffer = BytesIO()
     with TemporaryDirectory() as tmp:
-        root = export_design(design, tmp)
+        root = export_design(design, tmp, storage)
         path = Path(root) / "design.json"
         manifest = json.loads(path.read_text(encoding="utf-8"))
         manifest["selected_material_labels"] = {k:v["label"] for k,v in records.items()}
         manifest["material_properties_validated"] = False
         manifest["material_database_version"] = DATABASE_VERSION
         manifest["selected_material_properties"] = selected_records(materials)
-        manifest["component_estimates"] = component_estimates(materials, manifest["component_volumes_mm3"])
+        manifest["component_estimates"] = component_estimates(materials, {k:v for k,v in manifest["component_volumes_mm3"].items() if k in materials})
         manifest["material_notes"] = "Constant reference/proxy properties only. Confirm grade, temperature, coating, moisture and glass thickness before predictive use."
         path.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
         with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:

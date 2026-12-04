@@ -266,3 +266,35 @@ def salt_reference_plot(case,phase="charge"):
         style_axes(ax,xlabel="Elapsed time [min]",ylabel="Temperature [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=3)
         return fig
+
+
+def finned_receiver_plot(case):
+    import numpy as np
+    with style_context():
+        fig=_figure((165,115));ax=fig.subplots()
+        s=case["series"];obs=case["observations"]
+        for key,label,color in (("absorber_C","Absorber","#B43D32"),("lower_pcm_C","Lower PCM","#D18420"),("upper_pcm_C","Upper PCM","#1463A3")):
+            ax.plot(np.array(s["time_s"])/60,s[key],color=color,lw=2,label=label)
+            ax.scatter([r["time_s"]/60 for r in obs],[r[key] for r in obs],facecolors="none",edgecolors=color,s=25)
+        ax.axhspan(210,220,color="#C7A96B",alpha=.18)
+        style_axes(ax,xlabel="Charging time [min]",ylabel="Temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.17),ncol=3)
+        ax.text(.02,.98,"Open symbols: measured",transform=ax.transAxes,va="top",fontsize=9)
+        return fig
+
+def finned_receiver_field(case):
+    import numpy as np
+    with style_context():
+        fig=_figure((155,115));ax=fig.subplots();m=case["mesh"]
+        x=1000*np.array(m["x_edges_m"]);z=1000*np.array(m["z_edges_m"])
+        vals=np.array(m["final_pcm_C"]);mask=np.array(m["fin_mask"],bool);metal=np.array(m["final_fin_C"])
+        lo=min(vals.min(),metal[mask].min()) if mask.any() else vals.min()
+        hi=max(vals.max(),metal[mask].max()) if mask.any() else vals.max()
+        im=ax.pcolormesh(x,z,vals,cmap="inferno",vmin=lo,vmax=hi,shading="flat")
+        # Fin strips contain residual PCM at chord ends; overlay outlines only.
+        if mask.any(): ax.pcolormesh(x,z,np.ma.masked_where(~mask,metal),cmap="inferno",vmin=lo,vmax=hi,shading="flat",edgecolors="#dedede",linewidth=.15)
+        cb=fig.colorbar(im,ax=ax,pad=.03);cb.set_label("Temperature [°C]",fontweight="bold")
+        style_axes(ax,xlabel="Transverse coordinate [mm]",ylabel="Height above absorber [mm]")
+        ax.set_aspect("equal")
+        ax.set_title("Final x–z field (fin strips overlaid)",fontsize=10)
+        return fig

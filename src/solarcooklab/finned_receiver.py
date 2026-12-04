@@ -1,0 +1,222 @@
+"""Chord-weighted x-z finite-volume charging model for the Bhave–Kale receiver.
+
+Separate PCM and aluminium enthalpy states; reduced dimensional approximation,
+not a full 3D CFD model or fabrication design.
+"""
+from dataclasses import dataclass,asdict
+from math import pi,sqrt,asin,ceil,isfinite
+import numpy as np
+from scipy.sparse import coo_matrix,diags
+from scipy.integrate import solve_ivp
+from .external_reference import salt_enthalpy_kJ_kg
+from .external_reference_data import CHARGE,SALT_SOURCE
+SIGMA=5.670374419e-8
+R=.07
+HEIGHT=.08
+FIN_CENTERS=(-.04,-.02,0.,.02,.04)
+FIN_WIDTHS=(.085,.115,.13,.115,.085)
+FIN_THICKNESS=.003
+
+@dataclass(frozen=True)
+class ReceiverInputs:
+    mesh_mm: float=5.
+    max_step_s: float=30.
+    fin_gap_mm: float=2.
+    pcm_mass_kg: float=2.
+    optical_fraction: float=.86*.90*.92
+    bottom_h_W_m2K: float=8.
+    side_U_W_m2K: float=2.
+    top_U_W_m2K: float=2.
+    absorber_emissivity: float=.9
+    absorber_thickness_mm: float=1.5
+    pot_mass_kg: float=.3
+    contact_m2K_W: float=0.
+    fins: bool=True
+    limit_C: float=400.
+    def __post_init__(self):
+        values=[v for k,v in asdict(self).items() if k!="fins"]
+        if not all(isfinite(v) for v in values): raise ValueError("Nonfinite receiver input")
+        if not 2<=self.mesh_mm<=20 or not 1<=self.max_step_s<=120: raise ValueError("Mesh 2–20 mm; integration max step 1–120 s")
+        if not .5<=self.fin_gap_mm<=10 or not .1<=self.pcm_mass_kg<=5: raise ValueError("Invalid fin clearance or PCM mass")
+        if not 0<=self.optical_fraction<=1 or not 0<=self.absorber_emissivity<=1: raise ValueError("Invalid optical fractions")
+        if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
+        if self.absorber_thickness_mm<=0 or self.pot_mass_kg<=0 or not 250<=self.limit_C<=500 or type(self.fins) is not bool: raise ValueError("Invalid metal capacity or temperature limit")
+
+def _split(breaks,step):
+    return np.concatenate([np.linspace(a,b,max(1,ceil((b-a)/step))+1)[:-1] for a,b in zip(breaks[:-1],breaks[1:])]+[np.array([breaks[-1]])])
+
+def _primitive(x):
+    return x*sqrt(max(0.,R*R-x*x))+R*R*asin(np.clip(x/R,-1,1))
+
+def _chord(x):
+    return 2*sqrt(max(0.,R*R-x*x))
+
+def _salt_T(h):
+    """Exact inverse of the continuous, piecewise-linear apparent enthalpy."""
+    knots=np.array([110.,120.,210.,220.])
+    hk=salt_enthalpy_kJ_kg(knots)
+    idx=np.searchsorted(hk,h,side="right")
+    t0=np.r_[0.,knots][idx];h0=np.r_[0.,hk][idx]
+    cp=np.array([.75,4.1,1.4,12.,1.6])[idx]
+    return t0+(h-h0)/cp
+
+def mesh(u):
+    """Nodes: PCM in every x-z cell, separate fin nodes where metal exists.
+    Areas use the cylinder's integrated chord; unresolved y-end paths are lumped.
+    """
+    xbreak=[-R,R]
+    if u.fins:
+        xbreak+= [c+s*FIN_THICKNESS/2 for c in FIN_CENTERS for s in (-1,1)]
+    xe=_split(sorted(xbreak),u.mesh_mm/1000)
+    zb=[0,HEIGHT] if not u.fins else [0,u.fin_gap_mm/1000,HEIGHT]
+    ze=_split(zb,u.mesh_mm/1000)
+    xc=(xe[:-1]+xe[1:])/2;zc=(ze[:-1]+ze[1:])/2
+    dx=np.diff(xe);dz=np.diff(ze)
+    nx,nz=len(xc),len(zc)
+    area=np.array([_primitive(b)-_primitive(a) for a,b in zip(xe[:-1],xe[1:])])
+    fw=np.zeros(nx)
+    if u.fins:
+        for c,w in zip(FIN_CENTERS,FIN_WIDTHS):
+            fw[np.abs(xc-c)<FIN_THICKNESS/2+1e-12]=w
+    ma=np.outer(dz,area)
+    metal=np.outer(dz,fw*dx)*(zc[:,None]>=u.fin_gap_mm/1000) if u.fins else np.zeros_like(ma)
+    pcmvol=ma-metal
+    if np.any(pcmvol<=0): raise ValueError("Fin geometry exceeds local cylinder volume")
+    pcm_idx=np.arange(nz*nx).reshape(nz,nx)
+    fin_idx=np.full((nz,nx),-1,dtype=int)
+    fin_idx[metal>0]=np.arange(np.count_nonzero(metal))+pcm_idx.size
+    n=pcm_idx.size+np.count_nonzero(metal)+2;bottom=n-2;top=n-1
+    volumes=np.r_[pcmvol.ravel(),metal[metal>0]]
+    mass=np.r_[pcmvol.ravel()*u.pcm_mass_kg/pcmvol.sum(),metal[metal>0]*2700.,
+        pi*.08**2*u.absorber_thickness_mm/1000*7900.,u.pot_mass_kg]
+    cp=np.r_[np.zeros(pcm_idx.size),np.full(np.count_nonzero(metal),896.),500.,896.]
+    edges=[]
+    def add(a,b,area,dist_a,dist_b,ka,kb,contact=0.):
+        if area>1e-15:
+            edges.append((int(a),int(b),float(area/(dist_a/ka+dist_b/kb+contact))))
+    k=.8;al=167.;steel=16.
+    # x faces: partition the shared chord into PCM/metal and remaining PCM paths.
+    for j in range(nz):
+        for l in range(nx-1):
+            rr=l+1; ch=_chord(xe[rr]);wl=fw[l] if fin_idx[j,l]>=0 else 0.;wr=fw[rr] if fin_idx[j,rr]>=0 else 0.
+            common=min(wl,wr);a=pcm_idx[j,l];b=pcm_idx[j,rr]
+            dl,dr=dx[l]/2,dx[rr]/2
+            add(a,b,(ch-max(wl,wr))*dz[j],dl,dr,k,k)
+            if common: add(fin_idx[j,l],fin_idx[j,rr],common*dz[j],dl,dr,al,al)
+            if wl>wr: add(fin_idx[j,l],b,(wl-wr)*dz[j],dl,dr,al,k,u.contact_m2K_W)
+            if wr>wl: add(a,fin_idx[j,rr],(wr-wl)*dz[j],dl,dr,k,al,u.contact_m2K_W)
+    # y-end transfer within each mixed fin strip, lumped through unresolved chord ends.
+    for j,l in zip(*np.where(metal>0)):
+        remaining=area[l]/dx[l]-fw[l]
+        add(pcm_idx[j,l],fin_idx[j,l],2*dx[l]*dz[j],max(remaining/4,1e-6),fw[l]/4,k,al,u.contact_m2K_W)
+    # z interfaces; preserve the gap between fin tips and absorber.
+    for j in range(nz-1):
+        for l in range(nx):
+            a,b=pcm_idx[j,l],pcm_idx[j+1,l];a0=metal[j,l]/dz[j];a1=metal[j+1,l]/dz[j+1]
+            da,db=dz[j]/2,dz[j+1]/2
+            add(a,b,area[l]-max(a0,a1),da,db,k,k)
+            if a0 and a1: add(fin_idx[j,l],fin_idx[j+1,l],min(a0,a1),da,db,al,al)
+            if a1>a0: add(a,fin_idx[j+1,l],a1-a0,da,db,k,al,u.contact_m2K_W)
+            if a0>a1: add(fin_idx[j,l],b,a0-a1,da,db,al,k,u.contact_m2K_W)
+    for l in range(nx):
+        add(bottom,pcm_idx[0,l],area[l],u.absorber_thickness_mm/2000,dz[0]/2,steel,k,u.contact_m2K_W)
+        af=metal[-1,l]/dz[-1]
+        add(pcm_idx[-1,l],top,area[l]-af,dz[-1]/2,.001,k,al,u.contact_m2K_W)
+        if af: add(fin_idx[-1,l],top,af,dz[-1]/2,.001,al,al)
+    a,b,g=np.array(edges).T;a=a.astype(int);b=b.astype(int)
+    L=coo_matrix((np.r_[-g,-g,g,g],(np.r_[a,b,a,b],np.r_[a,b,b,a])),shape=(n,n)).tocsr()
+    # Cylinder side area mapped to each x strip (both +/- y sides).
+    arcs=2*R*np.diff(np.arcsin(np.clip(xe/R,-1,1)))
+    side=np.zeros(n);side[:pcm_idx.size]=np.outer(dz,arcs).ravel()
+    return dict(xe=xe,ze=ze,xc=xc,zc=zc,pcm_idx=pcm_idx,fin_idx=fin_idx,n=n,bottom=bottom,top=top,
+        mass=mass,cp=cp,L=L,side=side,pcm_volume_m3=float(pcmvol.sum()),fin_volume_m3=float(metal.sum()),
+        fin_mass_kg=float(metal.sum()*2700),pcmvol=pcmvol,metal=metal)
+
+def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
+    t=np.asarray(time_s,float);q=np.asarray(beam_W_m2,float);amb=np.asarray(ambient_C,float)
+    if t.ndim!=1 or len(t)<2 or q.shape!=t.shape or amb.shape!=t.shape or not np.isfinite([t,q,amb]).all() or t[0]!=0 or np.any(np.diff(t)<=0) or t[-1]>86400 or np.any(q<0): raise ValueError("Invalid charging profile")
+    if np.any((amb<-40)|(amb>80)): raise ValueError("Ambient outside model range")
+    start=np.asarray(initial,float)
+    if start.shape!=(3,) or not np.isfinite(start).all() or np.any(start>=u.limit_C) or np.any(start<-40): raise ValueError("Initial absorber/lower/upper temperatures required")
+    m=mesh(u);n=m["n"];np_=m["pcm_idx"].size;mass=m["mass"];cp=m["cp"]
+    # Lower probe at 10 mm, upper at 60 mm. Lateral location unreported:
+    # use x=10 mm midway between central and adjacent fins, symmetric plane.
+    z=m["zc"];x=m["xc"]
+    col=int(np.argmin(abs(x-.01)))
+    profile=np.interp(z,[.01,.06],start[1:])
+    T0=np.empty(n);T0[:np_]=np.repeat(profile,len(x))
+    for j,l in zip(*np.where(m["fin_idx"]>=0)): T0[m["fin_idx"][j,l]]=profile[j]
+    T0[m["bottom"]]=start[0];T0[m["top"]]=start[2]
+    def encode(T):
+        H=T*mass*cp
+        H[:np_]=1000*mass[:np_]*salt_enthalpy_kJ_kg(T[:np_])
+        return H
+    def decode(E):
+        T=np.empty(n);T[:np_]=_salt_T(E[:np_]/(1000*mass[:np_]))
+        T[np_:]=E[np_:]/(mass[np_:]*cp[np_:])
+        return T
+    E0=encode(T0);A=pi*.08**2
+    def rhs(sec,y):
+        T=decode(y[:n]);ta=float(np.interp(sec,t,amb));I=float(np.interp(sec,t,q))*1.13
+        gain=I*u.optical_fraction
+        Tb=T[m["bottom"]];Tt=T[m["top"]]
+        bot=A*(u.bottom_h_W_m2K*(Tb-ta)+SIGMA*u.absorber_emissivity*((Tb+273.15)**4-(ta+273.15)**4))
+        side=u.side_U_W_m2K*m["side"]*(T-ta);top=u.top_U_W_m2K*A*(Tt-ta)
+        heat=m["L"]@T-side;heat[m["bottom"]]+=gain-bot;heat[m["top"]]-=top
+        return np.r_[heat,I,gain,bot,side.sum(),top]
+    def cutoff(sec,y): return u.limit_C-np.max(decode(y[:n]))
+    cutoff.terminal=True;cutoff.direction=-1
+    # Sparse temperature coupling + cumulative energy ledgers.
+    L=m["L"];ii,jj=L.nonzero()
+    sparsity=coo_matrix((np.ones(len(ii)+n+5*n),(np.r_[ii,np.arange(n),np.repeat(np.arange(n,n+5),n)],np.r_[jj,np.arange(n),np.tile(np.arange(n),5)])),shape=(n+5,n+5)).tocsr()
+    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[E0,np.zeros(5)],method="BDF",jac_sparsity=sparsity,dense_output=True,
+        rtol=2e-6,atol=.002,max_step=u.max_step_s,events=cutoff)
+    if not sol.success: raise RuntimeError(sol.message)
+    end=float(sol.t[-1]);out=np.unique(np.r_[np.arange(0,end,60.),t[t<=end],end])
+    Y=sol.sol(out);T=np.column_stack([decode(v) for v in Y[:n].T]).T
+    pcm=T[:,:np_].reshape(-1,len(z),len(x))
+    # Interpolate z at reported heights. Nearest x column represents unknown probe position.
+    low=np.array([np.interp(.01,z,v[:,col]) for v in pcm]);high=np.array([np.interp(.06,z,v[:,col]) for v in pcm])
+    stored=Y[:n].sum(axis=0)-E0.sum();saltgain=Y[:np_].sum(axis=0)-E0[:np_].sum()
+    residual=Y[n+1]-Y[n+2:n+5].sum(axis=0)-stored
+    hit=bool(len(sol.t_events[0]))
+    crossed=np.flatnonzero(high>=220.)
+    series=dict(time_s=out.tolist(),absorber_C=T[:,m["bottom"]].tolist(),lower_pcm_C=low.tolist(),upper_pcm_C=high.tolist(),
+        pot_C=T[:,m["top"]].tolist(),pcm_min_C=pcm.min(axis=(1,2)).tolist(),pcm_max_C=pcm.max(axis=(1,2)).tolist(),
+        pcm_mean_C=(pcm.reshape(len(out),-1)@mass[:np_]/u.pcm_mass_kg).tolist(),
+        pcm_enthalpy_gain_J=saltgain.tolist(),total_stored_J=stored.tolist(),incident_J=Y[n].tolist(),absorbed_J=Y[n+1].tolist(),
+        bottom_loss_J=Y[n+2].tolist(),side_loss_J=Y[n+3].tolist(),top_loss_J=Y[n+4].tolist(),energy_residual_J=residual.tolist())
+    last_fin=np.zeros((len(z),len(x)));mask=m["fin_idx"]>=0
+    last_fin[mask]=T[-1,m["fin_idx"][mask]]
+    return {"inputs":asdict(u),"summary":{"duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
+        "nodes":n,"pcm_nodes":np_,"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
+        "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
+        "probe_x_m":float(x[col]),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
+        "max_abs_energy_residual_J":float(np.max(abs(residual))),"pcm_stored_kJ":float(saltgain[-1]/1000),
+        "peak_temperature_C":float(T.max())},"series":series,
+        "mesh":{"x_edges_m":m["xe"].tolist(),"z_edges_m":m["ze"].tolist(),"final_pcm_C":pcm[-1].tolist(),
+                "final_fin_C":last_fin.tolist(),"fin_mask":mask.tolist()}}
+
+def experiment(name,u=ReceiverInputs()):
+    a=np.asarray(CHARGE[name],float);result=solve(a[:,0]*60,a[:,-1],a[:,4],a[0,1:4],u)
+    s=result["series"];ts=np.asarray(s["time_s"]);metrics={}
+    rows=[]
+    for j,field in enumerate(("absorber_C","lower_pcm_C","upper_pcm_C"),1):
+        valid=(a[:,0]>0)&(a[:,0]*60<=ts[-1]+1e-8)
+        obs=a[valid,j];pred=np.interp(a[valid,0]*60,ts,s[field]);e=pred-obs
+        metrics[field]={"matched":len(e),"total":len(a)-1,"rmse_C":float(np.sqrt(np.mean(e**2))) if len(e) else None,
+            "bias_C":float(np.mean(e)) if len(e) else None}
+        rows.extend({"field":field,"time_s":float(t*60),"measured_C":float(o),"predicted_C":float(p)} for t,o,p in zip(a[valid,0],obs,pred))
+    result.update(name=name,source=SALT_SOURCE,observations=[dict(time_s=float(v[0]*60),absorber_C=float(v[1]),lower_pcm_C=float(v[2]),upper_pcm_C=float(v[3])) for v in a],
+        metrics=metrics,matched=rows,validated=False)
+    return result
+
+def benchmark():
+    cases={name:experiment(name) for name in CHARGE}
+    convergence=[]
+    for mm,step in ((10.,30.),(5.,30.),(2.5,30.),(5.,15.)):
+        result=cases["potatoes"] if (mm,step)==(5.,30.) else experiment("potatoes",ReceiverInputs(mesh_mm=mm,max_step_s=step))
+        s=result["series"]
+        convergence.append({"mesh_mm":mm,"max_step_s":step,**result["summary"],"final_lower_C":s["lower_pcm_C"][-1],"final_upper_C":s["upper_pcm_C"][-1]})
+    return {"cases":cases,"convergence":convergence,"validated":False,
+        "limitations":"Uncalibrated reduced x-z model; nominal cylinder, assumed fin clearance, lateral probes and boundary losses. Chord-integrated y dimension, no melt convection, no food or discharge prediction. Temperature-limited runs may end early. Compare convergence only at common duration."}

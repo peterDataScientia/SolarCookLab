@@ -93,6 +93,27 @@ def render_validation(show_figure):
             for phase in ("charge","cook"):
                 show_figure("salt_"+name+"_"+phase,salt_reference_plot(salt["cases"][name],phase))
             st.download_button("Download external reference audit",json.dumps({"epa":epa,"salt":salt},indent=2,allow_nan=False),"SolarCookLab-external-reference.json","application/json")
+    with st.expander("Finned Solar Salt receiver — charging simulation"):
+        st.caption("Separate concentrated receiver, not the box cooker. Uncalibrated x-z finite-volume model; no cooking or fabrication validation.")
+        from .finned_receiver import ReceiverInputs,experiment
+        name=st.selectbox("Charging experiment",["potatoes","rice"],key="finned_exp")
+        mm=st.selectbox("Target mesh size [mm]",[10.,5.,2.5],index=1,key="finned_mesh")
+        optical=st.number_input("Effective optical fraction",0.,1.,.86*.9*.92,key="finned_opt")
+        fins=st.checkbox("Include five aluminium fins",True,key="finned_on")
+        sig=(name,mm,optical,fins)
+        if st.button("Run finned receiver charging",key="finned_run"):
+            st.session_state.pop("finned_result",None)
+            try: st.session_state["finned_result"]=(sig,experiment(name,ReceiverInputs(mesh_mm=mm,optical_fraction=optical,fins=fins)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        saved=st.session_state.get("finned_result")
+        if saved and saved[0]==sig:
+            case=saved[1]
+            from .figures import finned_receiver_plot,finned_receiver_field
+            st.write(case["summary"])
+            st.dataframe([{"sensor":k,**v} for k,v in case["metrics"].items()],hide_index=True)
+            show_figure("finned_receiver_curves",finned_receiver_plot(case))
+            show_figure("finned_receiver_field",finned_receiver_field(case))
+            st.download_button("Download finned receiver report",json.dumps(case,indent=2,allow_nan=False),"SolarCookLab-finned-receiver.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

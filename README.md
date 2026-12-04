@@ -65,6 +65,8 @@ Folaranmi 2013 approximate thermal reconstruction and frozen-factor day-held-out
 
 Multi-condition model assessment: [methodology](docs/model_assessment.md).
 
+Separate concentrated finned PCM receiver: [methodology](docs/finned_receiver.md).
+
 ## Roadmap
 
 1. Parametric CAD geometry and export.

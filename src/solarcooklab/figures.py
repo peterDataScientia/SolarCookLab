@@ -229,3 +229,14 @@ def cooking_power_plot(report):
         style_axes(ax,xlabel="Water − ambient [°C]",ylabel="Standardized power [W]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
         return fig
+
+
+def reconstruction_plot(case):
+    with style_context():
+        fig=_figure((155,110));ax=fig.subplots()
+        obs=case["observations"];field=case["field"];series=case["series"]
+        ax.scatter([x["time_s"]/60 for x in obs],[x[field] for x in obs],c="#233C52",s=30,label="Measured")
+        ax.plot([x/60 for x in series["time_s"]],series["absorber_C" if field=="plate_C" else "water_C"],c="#B45B37",lw=2,label="Model")
+        style_axes(ax,xlabel="Elapsed time [min]",ylabel="Plate temperature [°C]" if field=="plate_C" else "Water temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
+        return fig

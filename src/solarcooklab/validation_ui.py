@@ -34,6 +34,27 @@ def render_validation(show_figure):
                 show_figure("validation_temperature",validation_plot(pd.DataFrame(result["rows"])))
                 st.download_button("Download validation report",json.dumps(result,indent=2,allow_nan=False),"SolarCookLab-validation.json","application/json")
             except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
+    with st.expander("Folaranmi 2013 reconstruction benchmark"):
+        st.caption("Approximate thermal reconstruction, one effective aperture multiplier calibrated on March 6 heating; March 7 and March 3 no-load checked without refitting. Not experimental validation or exact optical reconstruction.")
+        if st.button("Run literature reconstruction",key="folaranmi_run"):
+            try:
+                from .folaranmi import calibrate_and_check
+                st.session_state["folaranmi_result"]=calibrate_and_check()
+            except (ValueError,RuntimeError,TypeError,KeyError) as exc: st.error(str(exc))
+        result=st.session_state.get("folaranmi_result")
+        if result:
+            st.write("Fitted aperture multiplier:",result["factor"])
+            st.write("Heating-window RMSE [°C]:",result["fit_rmse_C"])
+            st.caption(result["limitations"])
+            rows=[]
+            from .figures import reconstruction_plot
+            for key in ("uncalibrated_train","uncalibrated_test","calibrated_train","held_out_test","no_load_transfer"):
+                case=result[key];report=case["report"]
+                rows.append({"case":key,"day":case["day"],"noninitial_RMSE_C":report["noninitial_rmse_C"],"noninitial_MAE_C":report["noninitial_mae_C"],"matched":report["noninitial_matched"],"total":report["noninitial_total"],"gap_flags":report["gap_screening_flags"]})
+                if key in ("calibrated_train","held_out_test","no_load_transfer"):
+                    show_figure("reconstruction_"+key,reconstruction_plot(case))
+            st.dataframe(rows,hide_index=True)
+            st.download_button("Download reconstruction report",json.dumps(result,indent=2,allow_nan=False),"SolarCookLab-Folaranmi.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

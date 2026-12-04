@@ -10,7 +10,7 @@ from .cover import exterior_state
 from .pcm import enthalpy,temperature as pcm_temperature,liquid_fraction,conductivity as pcm_conductivity
 
 SIGMA = 5.670374419e-8
-MODEL_VERSION = "0.6.0"
+MODEL_VERSION = "0.6.1"
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,8 @@ class ThermalInputs:
     gap_air_k_W_mK: float = 0.026
     gap_model: str = "hollands"
     air_pressure_pa: float = 101325.
+    glazing_area_m2: float | None = None
+    absorber_extra_capacity_J_K: float = 0.
 
     def __post_init__(self):
         if not all(isfinite(v) for k,v in asdict(self).items() if v is not None and k!="gap_model"):
@@ -50,6 +52,9 @@ class ThermalInputs:
             raise ValueError("Invalid gap model or air pressure")
         if self.gap_nusselt_assumed < 1 or self.gap_air_k_W_mK <= 0:
             raise ValueError("Gap Nusselt number must be >=1 and conductivity positive")
+        if self.glazing_area_m2 is not None and self.glazing_area_m2<=0:
+            raise ValueError("Glazing area must be positive")
+        if self.absorber_extra_capacity_J_K<0: raise ValueError("Negative extra absorber capacity")
         if min(self.pot_kg,self.pot_cp_J_kgK,self.pot_area_m2) <= 0:
             raise ValueError("Pot properties must be positive")
         if not 50 <= self.boiling_C <= 110:
@@ -126,6 +131,9 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     depth=0. if storage is None else storage.thickness_mm/1000
     if storage is not None: storage.validate_design(d)
     A=l*w; Ao=(l+2*ins)*(w+2*ins); sides=2*(l+w)*(h-depth)
+    Ag=Ao if u.glazing_area_m2 is None else u.glazing_area_m2
+    if not A<=Ag<=Ao+1e-12: raise ValueError("Glazing area must lie between cavity and outer footprint")
+    if cover is not None and abs(Ag-Ao)>1e-12: raise ValueError("Cover model requires full-footprint glazing")
     outer_sides=2*(l+w+4*ins)*(h+ins)
     m={k:resolve_material(k,v) for k,v in materials.items()}
     def capacity(k,vol):
@@ -150,7 +158,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     if air_volume<=0:
         raise ValueError("Water load exceeds cavity air volume")
     # Air heat capacity uses fixed nominal density, not a pressure-dependent fluid model.
-    C=[capacity("glass",Ao*g),capacity("absorber",A*b),air_volume*1.2*1005.,
+    C=[capacity("glass",Ag*g),capacity("absorber",A*b)+u.absorber_extra_capacity_J_K,air_volume*1.2*1005.,
        capacity("insulation",Ao*(h+ins)-A*h)]
     loaded=u.water_kg>0
     if loaded:
@@ -158,7 +166,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         C += [u.pot_kg*u.pot_cp_J_kgK,u.water_kg*4186.]
     if double:
         names+=["outer_glass"]
-        C += [capacity("glass",Ao*g)]
+        C += [capacity("glass",Ag*g)]
     outer_index=len(C)-1 if double else 0
     storage_start=len(C)
     pcm=storage is not None and storage.is_pcm
@@ -206,12 +214,12 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     eg=m["glass"].emissivity.value; eb=m["absorber"].emissivity.value
     effective_eps=1/(1/eg+1/eb-1)
     rad_factor=SIGMA*A*u.plate_glass_view_factor*effective_eps
-    sky_factor=SIGMA*Ao*eg
+    sky_factor=SIGMA*Ag*eg
     gap_m=d.glazing_gap_mm/1000.
     def gas_gap(Ti,To):
-        return gap_state(Ti,To,gap_m,Ao,u.air_pressure_pa,u.gap_model,
+        return gap_state(Ti,To,gap_m,Ag,u.air_pressure_pa,u.gap_model,
                          u.gap_nusselt_assumed,u.gap_air_k_W_mK)
-    gap_rad=SIGMA*Ao/(2/eg-1) if double else 0.
+    gap_rad=SIGMA*Ag/(2/eg-1) if double else 0.
     n=len(C); initial=np.full(n,u.initial_C+273.15)
     if initial_temperatures_C is not None:
         if not isinstance(initial_temperatures_C,dict) or set(initial_temperatures_C)-set(names):
@@ -259,7 +267,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         flow=rad_factor*(T[1]**4-T[0]**4)
         heat[1]-=flow; heat[0]+=flow
         if cover is None:
-            top_loss=ho*Ao*(T[outer_index]-ambient)+sky_factor*(T[outer_index]**4-sky**4)
+            top_loss=ho*Ag*(T[outer_index]-ambient)+sky_factor*(T[outer_index]**4-sky**4)
             heat[outer_index]-=top_loss
         else:
             _,cover_loss=exterior_state(T[cover_index],ambient,sky,ho,Ao,cover_half_G,cover.emissivity)
@@ -360,7 +368,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         for field in ("rayleigh","nusselt","conductivity_W_mK","h_W_m2K","conductance_W_K","film_temperature_K"):
             series["gap_"+field]=np.array([s[field] for s in states])
         gap_G=states[-1]["conductance_W_K"]
-        aspect=min(l+2*ins,w+2*ins)/gap_m
+        aspect=(min(l+2*ins,w+2*ins) if u.glazing_area_m2 is None else min(l,w)*np.sqrt(Ag/A))/gap_m
         max_ra=float(np.max(series["gap_rayleigh"]))
         flags=[]
         if u.gap_model=="hollands":
@@ -386,6 +394,7 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
              "capacities_J_K":dict(zip(names,map(float,C))),
              "capacity_basis":"reference sensible capacity (solid cp for PCM); latent heat integrated in enthalpy",
+             "glazing_area_m2":Ag,"absorber_extra_capacity_J_K":u.absorber_extra_capacity_J_K,
              "cover_diagnostics":cover_diagnostics,"signed_top_loss_J":float(Y[loss_idx,-1]),
              "signed_wall_loss_J":float(Y[loss_idx+1,-1]),"storage_diagnostics":storage_diagnostics,"gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
              "glazing_system_transmittance":tau_system,"glass_inner_absorbed_fraction":glass_inner_fraction,

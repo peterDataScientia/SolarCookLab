@@ -189,3 +189,22 @@ def pcm_phase_plot(frame):
         style_axes(ax,xlabel="Stage time [min]",ylabel="Liquid fraction [%]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.12))
         return fig
+
+
+def pcm_enhancement_plot(frame):
+    """Matched-duration PCM-minus-reference water temperature; no interpolated grid."""
+    with style_context():
+        fig=_figure((170,115));ax=fig.subplots()
+        data=frame[frame.delta_final_C.notna()]
+        if len(data):
+            sc=ax.scatter(data.conductivity_factor,data.melting_midpoint_C,c=data.delta_final_C,
+                          cmap="coolwarm",s=42,edgecolors="#233746",linewidths=.4)
+            cb=fig.colorbar(sc,ax=ax,pad=.04)
+            cb.set_label("PCM − reference [°C]",fontsize=12,fontweight="bold")
+        else:
+            ax.text(.5,.5,"No matched-duration cases",transform=ax.transAxes,ha="center")
+        style_axes(ax,xlabel="Effective conductivity multiplier",ylabel="Melting midpoint [°C]")
+        # Multiple thicknesses can overlap; keep all rows in the CSV.
+        if len(data) and data.thickness_mm.nunique()>1:
+            ax.set_title("Multiple thicknesses; overlapping points possible",fontsize=10)
+        return fig

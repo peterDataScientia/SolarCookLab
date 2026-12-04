@@ -2,7 +2,7 @@
 
 Python toolkit for parametric solar box cooker design and thermal simulation.
 
-**Status:** early development (0.6.0.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
+**Status:** early development (0.6.1.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
 
 ## Quick start
 
@@ -56,6 +56,8 @@ Removable nighttime cover adds a stage-specific thermal mass and heat-loss pathw
 Integrated bounded thermal design grid supports mass constraints, optional user-priced raw material budgets and screened Pareto tradeoffs. See [methodology](docs/integrated_optimization.md).
 
 Optional PCM enthalpy storage supports custom effective module properties, phase-dependent conduction, liquid-fraction diagnostics and equal-mass synthetic benchmarks. See [PCM methodology](docs/pcm.md).
+
+PCM enhancement sensitivity supports conductivity, transition midpoint and thickness search against equal-mass sensible references. See [methodology](docs/pcm_enhancement.md).
 
 ## Roadmap
 

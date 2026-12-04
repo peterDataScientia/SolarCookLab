@@ -137,5 +137,8 @@ def render_storage(design,materials,site,inputs,show_figure):
             if load>0:
                 from .design_opt_ui import render_optimizer
                 render_optimizer(results["without_storage"]["project"],spec,cover,show_figure)
+                if spec.is_pcm:
+                    from .pcm_enhancement_ui import render_pcm_enhancement
+                    render_pcm_enhancement(results.get("storage_and_cover",results["with_storage"])["project"],show_figure)
         if st.checkbox("Prepare storage CAD ZIP",key="tes_export"):
             st.download_button("Download storage CAD ZIP",export_zip(design,materials,spec,cover),"SolarCookLab-TES-CAD.zip","application/zip")

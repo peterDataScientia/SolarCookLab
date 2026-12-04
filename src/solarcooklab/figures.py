@@ -240,3 +240,29 @@ def reconstruction_plot(case):
         style_axes(ax,xlabel="Elapsed time [min]",ylabel="Plate temperature [°C]" if field=="plate_C" else "Water temperature [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
         return fig
+
+
+def epa_reference_plot(report):
+    with style_context():
+        fig=_figure((165,115));ax=fig.subplots()
+        for name,color in (("panel","#1463A3"),("box","#B45B37"),("parabolic","#7852A0")):
+            c=report["cases"][name];rows=c["rows"];lo,hi=c["delta_T_range_C"]
+            ax.scatter([x["delta_T_C"] for x in rows],[x["standardized_power_W"] for x in rows],s=16,c=color)
+            ax.plot([lo,hi],[c["intercept_W"]+c["slope_W_K"]*v for v in (lo,hi)],color=color,lw=2,label=name.title())
+        ax.axvline(50,ls="--",lw=1,color="#666666")
+        style_axes(ax,xlabel="Water − ambient [°C]",ylabel="Standardized cooking power [W]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=3)
+        return fig
+
+def salt_reference_plot(case,phase="charge"):
+    with style_context():
+        fig=_figure((165,115));ax=fig.subplots()
+        rows=case[phase];t=[r["time_min"] for r in rows]
+        fields=[("lower_pcm_C","Lower PCM","#D18420"),("upper_pcm_C","Upper PCM","#1463A3")]
+        fields.append(("absorber_C","Absorber","#B43D32") if phase=="charge" else ("load_C","Cooking load","#16806C"))
+        for field,label,color in fields:
+            ax.plot(t,[r[field] for r in rows],marker="o",ms=3,lw=2,color=color,label=label)
+        ax.axhspan(210,220,color="#C7A96B",alpha=.18)
+        style_axes(ax,xlabel="Elapsed time [min]",ylabel="Temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=3)
+        return fig

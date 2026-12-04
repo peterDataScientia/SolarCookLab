@@ -112,12 +112,7 @@ def cooking_power(samples,mass_kg,intercept_area_m2,local_boiling_C,*,source,ins
     if len(valid)>=3:
         x=np.array([a["delta_T_C"] for a in valid]);y=np.array([a["standardized_power_W"] for a in valid])
         if np.ptp(x)>0 and np.ptp(y)>0:
-            reg=linregress(x,y)
-            val=float(reg.intercept+50*reg.slope)
-            se=reg.stderr*np.sqrt(np.sum((x-x.mean())**2))
-            ci=float(student_t.ppf(.975,len(x)-2)*se*np.sqrt(1/len(x)+(50-x.mean())**2/np.sum((x-x.mean())**2)))
-            fit={"intercept_W":float(reg.intercept),"slope_W_K":float(reg.slope),"r2":float(reg.rvalue**2),
-                 "power_at_50_W":val,"mean_fit_95ci_halfwidth_W":ci,"delta_T_range_C":[float(min(x)),float(max(x))]}
+            fit=fit_standardized_power(x,y)
             if fit["r2"]<=.75: flags.append("regression R² <=0.75")
             if not min(x)<=50<=max(x): flags.append("50 C temperature difference outside observed range")
     if fit is None: flags.append("insufficient nonconstant observations for fit")
@@ -125,3 +120,17 @@ def cooking_power(samples,mass_kg,intercept_area_m2,local_boiling_C,*,source,ins
             "screened_count":len(valid),"screened_days":days,"interval_count":len(intervals),
             "numerical_screen_pass":not flags,"certified":False,"flags":flags,"day_flags":day_flags,"fit":fit,"intervals":intervals,
             "limitations":"Sampled weather only; apparatus, tracking, measurement uncertainty, shielding and full protocol compliance require independent review."}
+
+
+def fit_standardized_power(delta_T_C,power_W):
+    """OLS for already standardized power observations; no protocol certification."""
+    x=np.asarray(delta_T_C,dtype=float);y=np.asarray(power_W,dtype=float)
+    if x.ndim!=1 or x.shape!=y.shape or len(x)<3 or not np.isfinite(x).all() or not np.isfinite(y).all() or np.ptp(x)==0 or np.ptp(y)==0:
+        raise ValueError("At least three finite, nonconstant paired observations required")
+    reg=linregress(x,y)
+    val=float(reg.intercept+50*reg.slope)
+    ss=float(np.sum((x-x.mean())**2))
+    se=reg.stderr*np.sqrt(ss)
+    ci=float(student_t.ppf(.975,len(x)-2)*se*np.sqrt(1/len(x)+(50-x.mean())**2/ss))
+    return {"intercept_W":float(reg.intercept),"slope_W_K":float(reg.slope),"r2":float(reg.rvalue**2),
+            "power_at_50_W":val,"mean_fit_95ci_halfwidth_W":ci,"delta_T_range_C":[float(min(x)),float(max(x))]}

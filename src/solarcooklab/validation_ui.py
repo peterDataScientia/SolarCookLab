@@ -77,6 +77,22 @@ def render_validation(show_figure):
                 show_figure("multi_"+key,reconstruction_plot(case))
             st.dataframe(rows,hide_index=True)
             st.download_button("Download multi-condition report",json.dumps(multi,indent=2,allow_nan=False),"SolarCookLab-model-assessment.json","application/json")
+    with st.expander("External experimental reference benchmarks"):
+        st.caption("Published numerical observations; reference calculation checks, not forward thermal validation.")
+        if st.checkbox("Show external benchmarks",key="external_reference_show"):
+            from .external_reference import epa_audit,salt_audit
+            from .figures import epa_reference_plot,salt_reference_plot
+            epa=epa_audit();salt=salt_audit()
+            st.caption(epa["source"])
+            st.dataframe([{k:v for k,v in c.items() if k!="rows"}|{"type":name} for name,c in epa["cases"].items()],hide_index=True)
+            show_figure("epa_reference",epa_reference_plot(epa))
+            st.caption(salt["source"])
+            st.dataframe([{k:v for k,v in c.items() if k not in ("charge","cook")}|{"test":name} for name,c in salt["cases"].items()],hide_index=True)
+            st.warning(salt["limitations"])
+            name=st.selectbox("Solar salt experiment",list(salt["cases"]),key="salt_reference_case")
+            for phase in ("charge","cook"):
+                show_figure("salt_"+name+"_"+phase,salt_reference_plot(salt["cases"][name],phase))
+            st.download_button("Download external reference audit",json.dumps({"epa":epa,"salt":salt},indent=2,allow_nan=False),"SolarCookLab-external-reference.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

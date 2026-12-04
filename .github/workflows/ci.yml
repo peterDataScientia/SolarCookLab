@@ -76,6 +76,8 @@ jobs:
         run: python benchmarks/folaranmi_case.py
       - name: Run multi-condition model assessment
         run: python benchmarks/model_assessment_case.py
+      - name: Run external reference calculation benchmarks
+        run: python benchmarks/external_reference_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

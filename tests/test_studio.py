@@ -49,7 +49,7 @@ def test_streamlit_app():
     assert app.metric[0].value == "0.300 m²"
     next(button for button in app.button if button.label == "Prepare CAD download").click().run()
     assert not app.exception
-    assert len(app.get("download_button")) == 2
+    assert {"Download CAD ZIP", "Download literature observations"} <= {x.label for x in app.get("download_button")}
 
 
 def test_thermal_ui():
@@ -60,7 +60,7 @@ def test_thermal_ui():
     app.button(key="run_thermal").click().run()
     assert not app.exception
     assert not app.error
-    assert len(app.get("download_button"))==3
+    assert {"Download thermal CSV", "Download thermal metadata"} <= {x.label for x in app.get("download_button")}
 
 
 def test_double_glazing_ui():
@@ -87,7 +87,7 @@ def test_optimization_ui():
     app.button(key="run_optimization").click().run()
     assert not app.exception
     assert not app.error
-    assert len(app.get("download_button"))==3
+    assert {"Download optimization JSON", "Download reflector ranking CSV"} <= {x.label for x in app.get("download_button")}
     app.button(key="apply_optimum").click().run()
     assert not app.exception
     assert not app.error
@@ -130,3 +130,16 @@ def test_original_viewer_light_palette():
     assert opts["width"]*opts["scale"]==3120
     assert fig.data[2].opacity==.25
     assert len({t.color for t in fig.data})==4
+
+
+def test_validation_reference_ui():
+    from streamlit.testing.v1 import AppTest
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"),default_timeout=90).run()
+    assert not app.exception and not app.error
+    assert any(x.label=="Download literature observations" for x in app.get("download_button"))
+    app.selectbox(key="val_case").set_value("2013-03-07").run()
+    assert not app.exception and not app.error
+    assert any(x.label=="Download literature observations" for x in app.get("download_button"))
+    app.selectbox(key="val_case").set_value("Upload measurements").run()
+    assert not app.exception and not app.error
+    assert not any(x.label=="Download literature observations" for x in app.get("download_button"))

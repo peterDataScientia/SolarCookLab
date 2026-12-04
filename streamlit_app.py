@@ -1,5 +1,15 @@
 """SolarCookLab browser-based CAD studio."""
+from pathlib import Path
+import sys
+
+# Streamlit updates the checkout without necessarily reinstalling the wheel.
+# Use the checked-out source, not a potentially stale site-packages copy.
+_SOURCE_ROOT = Path(__file__).resolve().parent / "src"
+if (_SOURCE_ROOT / "solarcooklab" / "__init__.py").is_file():
+    sys.path.insert(0, str(_SOURCE_ROOT))
+
 import streamlit as st
+from solarcooklab import __version__
 from solarcooklab.geometry import BoxDesign
 from solarcooklab.studio import MATERIAL_CHOICES, mesh_data, make_figure, export_zip
 from solarcooklab.materials import selected_records, DATABASE_VERSION, MATERIALS
@@ -21,7 +31,7 @@ def cached_export(design, materials):
 
 
 st.title("SolarCookLab")
-st.caption("DESIGN STUDIO  /  Parametric solar thermal CAD  /  v0.1.0.dev0")
+st.caption(f"DESIGN STUDIO  /  Parametric solar thermal CAD  /  v{__version__}")
 st.info("Geometry, optics and preliminary lumped thermal simulation. Experimental validation is not available yet.")
 with st.sidebar:
     st.header("Geometry")

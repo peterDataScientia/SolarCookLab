@@ -1,1 +1,8 @@
-.[web]
+# Streamlit Cloud installs third-party dependencies only.
+# streamlit_app.py imports the current checkout from src/.
+numpy>=1.26
+pvlib>=0.11,<1
+scipy>=1.11,<2
+cadquery>=2.5,<3
+streamlit>=1.40,<2
+plotly>=5.24,<7

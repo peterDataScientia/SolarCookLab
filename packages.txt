@@ -1,0 +1,4 @@
+libgl1
+libglu1-mesa
+libegl1
+libxrender1

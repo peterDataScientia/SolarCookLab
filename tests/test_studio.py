@@ -1,0 +1,49 @@
+import io
+import json
+from pathlib import Path
+from zipfile import ZipFile
+import pytest
+from solarcooklab.geometry import BoxDesign
+
+pytest.importorskip("cadquery")
+pytest.importorskip("streamlit")
+pytest.importorskip("plotly")
+
+from solarcooklab.studio import mesh_data, make_figure, export_zip, MATERIAL_CHOICES
+
+
+@pytest.mark.parametrize("design", [BoxDesign(), BoxDesign(length=650,width=420,height=200,reflector_angle=90)])
+def test_mesh_matches_cad(design):
+    meshes = mesh_data(design)
+    assert set(meshes) == set(MATERIAL_CHOICES)
+    for mesh in meshes.values():
+        assert mesh["vertices"] and mesh["triangles"]
+        assert all(0 <= i < len(mesh["vertices"]) for t in mesh["triangles"] for i in t)
+    fig = make_figure(meshes, ["absorber","glass"], 0.4)
+    assert len(fig.data) == 2
+    assert fig.data[1].opacity == 0.4
+
+
+def test_zip():
+    materials = {name: choices[0] for name, choices in MATERIAL_CHOICES.items()}
+    with ZipFile(io.BytesIO(export_zip(BoxDesign(), materials))) as z:
+        assert set(z.namelist()) == {"design.json", "solar_box_cooker.step",
+            "glass.stl", "insulation.stl", "absorber.stl", "reflector.stl"}
+        assert z.testzip() is None
+        manifest = json.loads(z.read("design.json"))
+        assert manifest["selected_material_labels"] == materials
+        assert manifest["material_properties_validated"] is False
+
+
+def test_streamlit_app():
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1]/"streamlit_app.py"), default_timeout=90)
+    app.run()
+    assert not app.exception
+    assert app.metric[0].value == "0.250 m²"
+    app.number_input[0].set_value(600).run()
+    assert not app.exception
+    assert app.metric[0].value == "0.300 m²"
+    app.button[0].click().run()
+    assert not app.exception
+    assert len(app.get("download_button")) == 1

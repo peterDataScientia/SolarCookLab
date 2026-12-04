@@ -13,6 +13,7 @@ dependencies = []
 [project.optional-dependencies]
 cad = ["cadquery>=2.5,<3"]
 test = ["pytest>=8"]
+web = ["cadquery>=2.5,<3", "streamlit>=1.40,<2", "plotly>=5.24,<7"]
 
 [project.scripts]
 solarcooklab = "solarcooklab.cli:main"

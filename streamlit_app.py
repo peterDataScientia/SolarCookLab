@@ -1,0 +1,66 @@
+"""SolarCookLab browser-based CAD studio."""
+import streamlit as st
+from solarcooklab.geometry import BoxDesign
+from solarcooklab.studio import MATERIAL_CHOICES, mesh_data, make_figure, export_zip
+
+st.set_page_config(page_title="SolarCookLab | Design Studio", page_icon="☀️", layout="wide")
+
+
+@st.cache_data(max_entries=12, show_spinner=False)
+def cached_mesh(design):
+    return mesh_data(design)
+
+
+@st.cache_data(max_entries=8, show_spinner=False)
+def cached_export(design, materials):
+    return export_zip(design, materials)
+
+
+st.title("SolarCookLab")
+st.caption("DESIGN STUDIO  /  Parametric solar thermal CAD  /  v0.1.0.dev0")
+st.info("Geometry development preview. Thermal simulation and experimental validation are not available yet.")
+with st.sidebar:
+    st.header("Geometry")
+    st.caption("Clear cavity dimensions • millimetres")
+    length = st.number_input("Length (mm)", 150, 2000, 500, 25)
+    width = st.number_input("Width (mm)", 150, 2000, 500, 25)
+    height = st.number_input("Height (mm)", 80, 1000, 250, 10)
+    insulation = st.number_input("Insulation (mm)", 5, 200, 50, 5)
+    glass = st.number_input("Glass (mm)", 1.0, 20.0, 4.0, 0.5)
+    absorber = st.number_input("Absorber (mm)", 0.5, 10.0, 2.0, 0.5)
+    reflector_thickness = st.number_input("Reflector thickness (mm)", 0.5, 10.0, 2.0, 0.5)
+    angle = st.slider("Reflector angle (degrees above horizontal)", 5, 90, 60)
+    st.header("Materials")
+    materials = {name: st.selectbox(name.title(), choices)
+                 for name, choices in MATERIAL_CHOICES.items()}
+    st.caption("Material selections are labels only, not a thermal property database.")
+
+design = BoxDesign(length=length, width=width, height=height,
+                   insulation=insulation, glass=glass, absorber=absorber,
+                   reflector_thickness=reflector_thickness, reflector_angle=angle)
+a,b,c = st.columns(3)
+a.metric("Aperture area", f"{design.aperture_area_m2:.3f} m²")
+b.metric("Nominal cavity volume", f"{design.cavity_volume_m3*1000:.1f} L")
+c.metric("Outer box dimensions", " × ".join(f"{v:g}" for v in design.outer_dimensions_mm)+" mm")
+view, options = st.columns([3,1])
+with options:
+    st.subheader("Display")
+    visible = [name for name in MATERIAL_CHOICES
+               if st.checkbox(name.title(), value=True, key=f"show_{name}")]
+    opacity = st.slider("Glass opacity", 0.05, 1.0, 0.25, 0.05)
+    st.caption("Drag to orbit; scroll to zoom. Hide components to inspect the cavity.")
+with view:
+    with st.spinner("Building CAD geometry"):
+        meshes = cached_mesh(design)
+    st.plotly_chart(make_figure(meshes, visible, opacity), use_container_width=True)
+st.subheader("Export design")
+st.caption("Assembly STEP, four component STL files and design.json. Exports include every component regardless of viewer visibility.")
+signature = (design, tuple(materials.items()))
+if st.button("Prepare CAD download", type="primary"):
+    with st.spinner("Exporting CAD"):
+        st.session_state["export_data"] = cached_export(design, materials)
+        st.session_state["export_signature"] = signature
+if st.session_state.get("export_signature") == signature:
+    st.download_button("Download CAD ZIP", st.session_state["export_data"],
+                       file_name="SolarCookLab-design.zip", mime="application/zip")
+st.caption("The model omits the cooking vessel, hinges, seals and structural cladding. Not a manufacturing-ready design or CFD mesh.")

@@ -40,12 +40,14 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[cad,test]" build
+          python -m pip install ".[cad,test,web]" build
           python -m pip check
       - name: Verify CAD dependency
         run: python -c "import cadquery; print(cadquery.__version__)"
       - name: Run geometry tests
         run: python -m pytest -v --junitxml=test-results.xml
+      - name: Run Web Studio smoke test
+        run: python -m pytest -v tests/test_studio.py
       - name: Generate reference CAD
         run: solarcooklab design --output results
       - name: Build Python distributions

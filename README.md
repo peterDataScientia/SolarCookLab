@@ -20,6 +20,19 @@ The CLI writes STEP, individual STL files and a JSON design manifest. All dimens
 solarcooklab design --length 600 --width 500 --height 300 --insulation 50 --reflector-angle 60 --output results
 ```
 
+## Web Studio
+
+The interactive browser UI uses the same CadQuery geometry engine as the CLI. It supports parametric dimensions, component visibility, 3D rotation and zoom, and a STEP/STL/JSON ZIP export. Material labels are preliminary selections only; they do not change geometry or predict thermal behavior.
+
+Run in a hosted environment with:
+
+```bash
+python -m pip install -e ".[web]"
+streamlit run streamlit_app.py
+```
+
+For Streamlit Community Cloud, choose this repository, branch main, entry point streamlit_app.py, and Python 3.12. The root requirements.txt and packages.txt specify dependencies. Hosted deployment has not yet been verified; the repository uses SHA-256 Git objects, which some hosting checkout implementations may not support.
+
 ## Roadmap
 
 1. Parametric CAD geometry and export.

@@ -1,0 +1,83 @@
+"""CAD-backed visualization and export helpers for the Web Studio."""
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
+import json
+
+from .geometry import BoxDesign, build_components, export_design
+
+COMPONENT_STYLE = {
+    "insulation": ("#bd9565", 1.0),
+    "absorber": ("#303943", 1.0),
+    "glass": ("#74c9ed", 0.25),
+    "reflector": ("#b8c9d8", 1.0),
+}
+MATERIAL_CHOICES = {
+    "insulation": ("Mineral wool", "Cork", "Wood fibre"),
+    "absorber": ("Black-coated aluminium", "Black-coated steel"),
+    "glass": ("Soda-lime glass", "Borosilicate glass"),
+    "reflector": ("Polished aluminium", "Mirror glass"),
+}
+
+
+def mesh_data(design: BoxDesign):
+    """Tessellate actual CAD solids; coordinates are millimetres."""
+    result = {}
+    for name, part in build_components(design).items():
+        vertices, triangles = part.val().tessellate(0.1)
+        result[name] = {
+            "vertices": [list(v.toTuple()) for v in vertices],
+            "triangles": [list(t) for t in triangles],
+        }
+    return result
+
+
+def make_figure(meshes, visible, glass_opacity=0.25):
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    for name, mesh in meshes.items():
+        if name not in visible:
+            continue
+        x, y, z = zip(*mesh["vertices"])
+        i, j, k = zip(*mesh["triangles"])
+        color, opacity = COMPONENT_STYLE[name]
+        fig.add_trace(go.Mesh3d(
+            x=x, y=y, z=z, i=i, j=j, k=k,
+            name=name.title(), color=color,
+            opacity=glass_opacity if name == "glass" else opacity,
+            flatshading=True, showlegend=True,
+            lighting=dict(ambient=0.65, diffuse=0.75, specular=0.25),
+            hovertemplate=name.title()+"<br>x: %{x:.1f} mm<br>y: %{y:.1f} mm<br>z: %{z:.1f} mm<extra></extra>",
+        ))
+    fig.update_layout(
+        height=620, margin=dict(l=0,r=0,t=8,b=0),
+        scene=dict(aspectmode="data", xaxis_title="X (mm)",
+                   yaxis_title="Y (mm)", zaxis_title="Z (mm)",
+                   camera=dict(eye=dict(x=1.5,y=-1.7,z=1.2))),
+        uirevision="solarcooklab", legend=dict(orientation="h"),
+    )
+    return fig
+
+
+def export_zip(design: BoxDesign, materials):
+    """Export exact CAD solids plus selected, unvalidated material labels."""
+    if set(materials) != set(MATERIAL_CHOICES):
+        raise ValueError("Select a material for every component")
+    for component, material in materials.items():
+        if material not in MATERIAL_CHOICES[component]:
+            raise ValueError(f"Invalid material for {component}")
+    buffer = BytesIO()
+    with TemporaryDirectory() as tmp:
+        root = export_design(design, tmp)
+        path = Path(root) / "design.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["selected_material_labels"] = materials
+        manifest["material_properties_validated"] = False
+        path.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
+        with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
+            for file in sorted(Path(root).iterdir()):
+                if file.is_file():
+                    archive.write(file, file.name)
+    return buffer.getvalue()

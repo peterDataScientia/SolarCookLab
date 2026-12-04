@@ -13,14 +13,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-          persist-credentials: false
-      - name: Record checked-out revision
+      - name: Checkout event revision with matching Git object format
+        shell: bash
         run: |
-          echo "Event revision: $GITHUB_SHA"
-          echo "Tested revision: $(git rev-parse HEAD)"
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            64) format=sha256 ;;
+            40) format=sha1 ;;
+            *) echo "Unexpected commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" -b ci .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
           git log -1 --oneline
       - uses: actions/setup-python@v5
         with:

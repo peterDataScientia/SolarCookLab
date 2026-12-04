@@ -14,12 +14,7 @@ COMPONENT_STYLE = {
     "glass": ("#74c9ed", 0.25),
     "reflector": ("#b8c9d8", 1.0),
 }
-MATERIAL_CHOICES = {
-    "insulation": ("Mineral wool", "Cork", "Wood fibre"),
-    "absorber": ("Black-coated aluminium", "Black-coated steel"),
-    "glass": ("Soda-lime glass", "Borosilicate glass"),
-    "reflector": ("Polished aluminium", "Mirror glass"),
-}
+from .materials import MATERIAL_CHOICES, selected_records, component_estimates, DATABASE_VERSION
 
 
 def mesh_data(design: BoxDesign):
@@ -62,7 +57,7 @@ def make_figure(meshes, visible, glass_opacity=0.25):
 
 
 def export_zip(design: BoxDesign, materials):
-    """Export exact CAD solids plus selected, unvalidated material labels."""
+    """Export exact CAD solids and traceable reference material properties."""
     if set(materials) != set(MATERIAL_CHOICES):
         raise ValueError("Select a material for every component")
     for component, material in materials.items():
@@ -75,6 +70,10 @@ def export_zip(design: BoxDesign, materials):
         manifest = json.loads(path.read_text(encoding="utf-8"))
         manifest["selected_material_labels"] = materials
         manifest["material_properties_validated"] = False
+        manifest["material_database_version"] = DATABASE_VERSION
+        manifest["selected_material_properties"] = selected_records(materials)
+        manifest["component_estimates"] = component_estimates(materials, manifest["component_volumes_mm3"])
+        manifest["material_notes"] = "Constant reference/proxy properties only. Confirm grade, temperature, coating, moisture and glass thickness before predictive use."
         path.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
         with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
             for file in sorted(Path(root).iterdir()):

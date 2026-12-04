@@ -33,6 +33,9 @@ def test_zip():
         manifest = json.loads(z.read("design.json"))
         assert manifest["selected_material_labels"] == materials
         assert manifest["material_properties_validated"] is False
+        assert manifest["material_database_version"] == "0.1.0"
+        assert manifest["selected_material_properties"]["absorber"]["properties"]["density"]["value"] == 2700
+        assert manifest["component_estimates"]["absorber"]["mass_kg"] == pytest.approx(1.35)
 
 
 def test_streamlit_app():

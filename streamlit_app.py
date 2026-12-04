@@ -2,6 +2,7 @@
 import streamlit as st
 from solarcooklab.geometry import BoxDesign
 from solarcooklab.studio import MATERIAL_CHOICES, mesh_data, make_figure, export_zip
+from solarcooklab.materials import selected_records, DATABASE_VERSION
 
 st.set_page_config(page_title="SolarCookLab | Design Studio", page_icon="☀️", layout="wide")
 
@@ -33,7 +34,7 @@ with st.sidebar:
     st.header("Materials")
     materials = {name: st.selectbox(name.title(), choices)
                  for name, choices in MATERIAL_CHOICES.items()}
-    st.caption("Material selections are labels only, not a thermal property database.")
+    st.caption("Reference properties, not validated product specifications.")
 
 design = BoxDesign(length=length, width=width, height=height,
                    insulation=insulation, glass=glass, absorber=absorber,
@@ -53,6 +54,31 @@ with view:
     with st.spinner("Building CAD geometry"):
         meshes = cached_mesh(design)
     st.plotly_chart(make_figure(meshes, visible, opacity), use_container_width=True)
+st.subheader("Thermophysical materials")
+st.caption(f"Reference database v{DATABASE_VERSION} • SI units • not a validated thermal model")
+selected = selected_records(materials)
+rows = []
+for component, record in selected.items():
+    for prop, datum in record["properties"].items():
+        if datum is not None:
+            rows.append({"Component": component.title(), "Material": record["label"],
+                         "Property": prop.replace("_", " "), "Value": datum["value"],
+                         "Unit": datum["unit"], "Status": datum["status"]})
+        else:
+            rows.append({"Component": component.title(), "Material": record["label"],
+                         "Property": prop.replace("_", " "), "Value": None,
+                         "Unit": "", "Status": "Not supplied"})
+st.dataframe(rows, hide_index=True, use_container_width=True)
+if materials["glass"] == "Soda-lime glass" and glass != 4:
+    st.warning("Soda-lime optical data refer to 4 mm glass. Your selected thickness differs.")
+with st.expander("Property provenance and limitations"):
+    for component, record in selected.items():
+        st.markdown(f"**{component.title()} — {record['label']}**")
+        st.write(record["description"])
+        for prop, datum in record["properties"].items():
+            if datum is not None:
+                st.markdown(f"- {prop.replace('_',' ')}: {datum['basis']} ([source]({datum['source_url']}))")
+st.caption("Missing values are not zero. Solar reflectance is not mirror interception efficiency. Material suitability, thermal shock and fire safety are not certified.")
 st.subheader("Export design")
 st.caption("Assembly STEP, four component STL files and design.json. Exports include every component regardless of viewer visibility.")
 signature = (design, tuple(materials.items()))

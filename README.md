@@ -22,7 +22,7 @@ solarcooklab design --length 600 --width 500 --height 300 --insulation 50 --refl
 
 ## Web Studio
 
-The interactive browser UI uses the same CadQuery geometry engine as the CLI. It supports parametric dimensions, component visibility, 3D rotation and zoom, and a STEP/STL/JSON ZIP export. Material labels are preliminary selections only; they do not change geometry or predict thermal behavior.
+The interactive browser UI uses the same CadQuery geometry engine as the CLI. It supports parametric dimensions, component visibility, 3D rotation and zoom, and a STEP/STL/JSON ZIP export. The materials panel shows sourced reference/proxy properties in SI units. ZIP exports include property-level provenance and CAD-based mass and heat-capacity estimates. These are not validated product properties or thermal predictions. See [materials methodology](docs/materials.md).
 
 Run in a hosted environment with:
 

@@ -7,10 +7,10 @@ from matplotlib.patches import Rectangle,Polygon
 from matplotlib.lines import Line2D
 from figentra import style_context,style_axes,legend_bold
 
-COLORS={"storage_C":"#8C4C24","absorber_C":"#B43D32","water_C":"#1463A3","pot_C":"#7852A0","air_C":"#D18420",
+COLORS={"cover_C":"#287F68","storage_C":"#8C4C24","absorber_C":"#B43D32","water_C":"#1463A3","pot_C":"#7852A0","air_C":"#D18420",
         "glass_C":"#138B86","outer_glass_C":"#547B94","insulation_C":"#79634D",
         "ambient_C":"#53606C"}
-LABELS={"storage_C":"Storage (mean)","absorber_C":"Absorber","water_C":"Water","pot_C":"Pot","air_C":"Cavity air",
+LABELS={"cover_C":"Cover (mean)","storage_C":"Storage (mean)","absorber_C":"Absorber","water_C":"Water","pot_C":"Pot","air_C":"Cavity air",
         "glass_C":"Inner glazing","outer_glass_C":"Outer glazing","insulation_C":"Insulation","ambient_C":"Ambient"}
 
 
@@ -149,3 +149,17 @@ def figure_zip(figures):
                 fig.savefig(buf,format=fmt,dpi=600,facecolor="white")
                 z.writestr(f"{name}.{fmt}",buf.getvalue())
     return result.getvalue()
+
+
+def evening_comparison(results):
+    """Compare water histories at their actual simulated times, no extrapolation."""
+    with style_context():
+        fig=_figure((180,125)); ax=fig.subplots()
+        colors=["#62788B","#A65B32","#16806C","#135FA0"]
+        for (name,result),color in zip(results.items(),colors):
+            stage=result["stages"][-1]; series=stage["series"]
+            field="water_C" if "water_C" in series else "absorber_C"
+            ax.plot([t/60 for t in series["time_s"]],series[field],lw=2.2,color=color,label=name.replace("_"," ").title())
+        style_axes(ax,xlabel="Evening time [min]",ylabel="Water temperature [°C]" if "water_C" in series else "Absorber temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.18),ncol=2)
+        return fig

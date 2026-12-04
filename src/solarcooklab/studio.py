@@ -14,14 +14,15 @@ COMPONENT_STYLE = {
     "glass": ("#55C5ED", 0.25),
     "reflector": ("#BFCFDF", 1.0),
     "storage": ("#915F40", 1.0),
+    "cover": ("#65A58A", 1.0),
 }
 from .materials import MATERIAL_CHOICES, selected_records, component_estimates, DATABASE_VERSION
 
 
-def mesh_data(design: BoxDesign, storage=None):
+def mesh_data(design: BoxDesign, storage=None, cover=None):
     """Tessellate actual CAD solids; coordinates are millimetres."""
     result = {}
-    for name, part in build_components(design,storage).items():
+    for name, part in build_components(design,storage,cover).items():
         vertices, triangles = part.val().tessellate(0.1)
         result[name] = {
             "vertices": [list(v.toTuple()) for v in vertices],
@@ -82,14 +83,14 @@ def make_figure(meshes, visible, glass_opacity=0.25):
     return fig
 
 
-def export_zip(design: BoxDesign, materials, storage=None):
+def export_zip(design: BoxDesign, materials, storage=None, cover=None):
     """Export exact CAD solids and traceable reference material properties."""
     if set(materials) != set(MATERIAL_CHOICES):
         raise ValueError("Select a material for every component")
     records=selected_records(materials)
     buffer = BytesIO()
     with TemporaryDirectory() as tmp:
-        root = export_design(design, tmp, storage)
+        root = export_design(design, tmp, storage, cover)
         path = Path(root) / "design.json"
         manifest = json.loads(path.read_text(encoding="utf-8"))
         manifest["selected_material_labels"] = {k:v["label"] for k,v in records.items()}

@@ -8,6 +8,7 @@ from .materials import custom_material, selected_records
 from .thermal import ThermalInputs,simulate,solar_profile,MODEL_VERSION
 
 from .storage import StorageSpec
+from .cover import CoverSpec
 
 SCHEMA_VERSION=1
 
@@ -42,7 +43,7 @@ def _selection(data):
 
 def load_project(raw):
     data=_strict_json(raw) if isinstance(raw,(str,bytes)) else _strict_json(json.dumps(raw,allow_nan=False))
-    _keys(data,("schema_version","name","design","materials","thermal_inputs","stages"),("storage",))
+    _keys(data,("schema_version","name","design","materials","thermal_inputs","stages"),("storage","cover"))
     if type(data["schema_version"]) is not int or data["schema_version"]!=SCHEMA_VERSION:
         raise ValueError("Unsupported project schema")
     if not isinstance(data["name"],str) or not data["name"].strip():
@@ -52,12 +53,13 @@ def load_project(raw):
     selected_records(_selection(data["materials"]))
     storage=StorageSpec(**data["storage"]) if data.get("storage") is not None else None
     if storage is not None: storage.validate_design(design)
+    cover=CoverSpec(**data["cover"]) if data.get("cover") is not None else None
     inputs=ThermalInputs(**data["thermal_inputs"])
     if not isinstance(data["stages"],list) or not 1<=len(data["stages"])<=24:
         raise ValueError("Project requires 1–24 stages")
     total=0.
     for stage in data["stages"]:
-        _keys(stage,("name","profile","profile_source"),("thermal_overrides","initial_temperatures_C"))
+        _keys(stage,("name","profile","profile_source"),("thermal_overrides","initial_temperatures_C","cover_on"))
         if not all(isinstance(stage[k],str) and stage[k].strip() for k in ("name","profile_source")):
             raise ValueError("Stage name and provenance required")
         pr=stage["profile"]
@@ -70,12 +72,16 @@ def load_project(raw):
             raise ValueError("Stage time starts at zero; intervals >=10 s; duration <=24 h")
         if np.any(arrays["aperture_W"]<0) or np.any((arrays["ambient_C"]< -50)|(arrays["ambient_C"]>80)) or np.any((arrays["wind_m_s"]<0)|(arrays["wind_m_s"]>100)):
             raise ValueError("Invalid boundary profile")
+        cover_on=stage.get("cover_on",False)
+        if type(cover_on) is not bool: raise ValueError("cover_on must be Boolean")
+        if cover_on and (cover is None or np.any(arrays["aperture_W"]>0)):
+            raise ValueError("Cover requires a project cover specification and zero aperture power")
         total+=t[-1]
         overrides=stage.get("thermal_overrides",{})
         _keys(overrides,(),("water_kg","boiling_C","initial_C"))
         replace(inputs,**overrides)
         init=stage.get("initial_temperatures_C",{})
-        if not isinstance(init,dict) or any(k not in (("glass","absorber","air","insulation","pot","water","outer_glass")+(storage.names if storage else ())) or isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) or not -50<=v<=300 for k,v in init.items()):
+        if not isinstance(init,dict) or any(k not in (("glass","absorber","air","insulation","pot","water","outer_glass")+(storage.names if storage else ())+(("cover",) if cover_on else ())) or isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) or not -50<=v<=300 for k,v in init.items()):
             raise ValueError("Invalid initial temperatures")
     if total>7*86400: raise ValueError("Maximum project horizon is 7 days")
     data["design"]=asdict(design)
@@ -92,15 +98,20 @@ def run_project(project):
     selection=_selection(p["materials"])
     base=ThermalInputs(**p["thermal_inputs"])
     storage=StorageSpec(**p["storage"]) if p.get("storage") is not None else None
+    cover=CoverSpec(**p["cover"]) if p.get("cover") is not None else None
     results=[]; previous=None; elapsed=0.
     for index,stage in enumerate(p["stages"]):
         inputs=replace(base,**stage.get("thermal_overrides",{}))
         names={"glass","absorber","air","insulation"}
         if design.glazing_layers==2: names.add("outer_glass")
         if storage is not None: names.update(storage.names)
+        active_cover=cover if stage.get("cover_on",False) else None
+        if active_cover is not None: names.add("cover")
         if inputs.water_kg>0: names.update(("pot","water"))
         init=stage.get("initial_temperatures_C",{})
         if set(init)-names: raise ValueError("Initial temperature supplied for inactive node")
+        if active_cover is not None and (previous is None or "cover" not in previous) and "cover" not in init:
+            raise ValueError("Specify initial cover temperature at insertion")
         if previous is not None:
             shared=names & previous.keys()
             if set(init)&shared: raise ValueError("Cannot silently reset continuing nodes")
@@ -111,7 +122,7 @@ def run_project(project):
         pr=stage["profile"]
         series,summary=simulate(design,selection,inputs,pr["time_s"],pr["aperture_W"],
                       ambient_profile_C=pr["ambient_C"],wind_profile_m_s=pr["wind_m_s"],
-                      initial_temperatures_C=init,storage=storage)
+                      initial_temperatures_C=init,storage=storage,cover=active_cover)
         results.append({"stage":index+1,"name":stage["name"],"start_s":elapsed,
                         "summary":summary,"series":{k:v.tolist() for k,v in series.items()}})
         elapsed+=summary["duration_s"]

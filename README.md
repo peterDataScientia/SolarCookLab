@@ -2,7 +2,7 @@
 
 Python toolkit for parametric solar box cooker design and thermal simulation.
 
-**Status:** early development (0.3.0.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
+**Status:** early development (0.4.0.dev0). CAD, material reference data, preliminary optical and lumped thermal modelling; not validated for engineering predictions.
 
 ## Quick start
 
@@ -50,6 +50,8 @@ The CAD viewer retains the original perspective camera, interactive rotation, co
 Scientific plots and engineering sheets use the released Figentra 0.1.2 package. The publication ZIP exports PNG at 600 dpi and PDF/SVG vector files. Interactive CAD and ray paths remain WebGL browser PNG exports. Engineering sheets derive from the current parametric rectangular geometry; no fabricated hardware or temperature contours.
 
 Optional sensible storage slabs support project schedules, actual CAD volume, finite-volume conduction and day/evening comparisons. See [storage documentation](docs/storage.md).
+
+Removable nighttime cover adds a stage-specific thermal mass and heat-loss pathway, CAD export, and four-case TES/cover comparison. See [cover methodology](docs/cover.md).
 
 ## Roadmap
 

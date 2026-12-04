@@ -50,7 +50,7 @@ class BoxDesign:
                 self.height + self.insulation + self.glazing_height_mm)
 
 
-def build_components(design: BoxDesign, storage=None):
+def build_components(design: BoxDesign, storage=None, cover=None):
     """Return named, non-overlapping solids (except shared interfaces)."""
     try:
         import cadquery as cq
@@ -87,21 +87,22 @@ def build_components(design: BoxDesign, storage=None):
     parts={"insulation": insulation, "absorber": absorber,
             "glass": glass, "reflector": reflector}
     if storage is not None: parts["storage"]=block(l,w,depth,(0,0,0))
+    if cover is not None: parts["cover"]=block(l+2*t,w+2*t,cover.thickness_mm,(0,0,h+d.glazing_height_mm))
     return parts
 
 
-def export_design(design: BoxDesign, output_dir, storage=None):
+def export_design(design: BoxDesign, output_dir, storage=None, cover=None):
     """Write assembly STEP, per-component STL and parameter manifest."""
     import cadquery as cq
 
-    parts = build_components(design,storage)
+    parts = build_components(design,storage,cover)
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     assembly = cq.Assembly(name="solar_box_cooker")
     colors = {"insulation": (0.65, 0.45, 0.25),
               "absorber": (0.12, 0.12, 0.12),
               "glass": (0.55, 0.80, 0.95),
-              "reflector": (0.80, 0.82, 0.85),"storage":(.42,.28,.20)}
+              "reflector": (0.80, 0.82, 0.85),"storage":(.42,.28,.20),"cover":(.33,.56,.45)}
     for name, part in parts.items():
         assembly.add(part, name=name, color=cq.Color(*colors[name]))
         cq.exporters.export(part, str(root / f"{name}.stl"))
@@ -115,6 +116,9 @@ def export_design(design: BoxDesign, output_dir, storage=None):
                     name: part.val().Volume() for name, part in parts.items()
                 }}
     if storage is not None: manifest["storage"]=storage.record(design)
+    if cover is not None:
+        manifest["cover"]=cover.record(design)
+        manifest["covered_box_dimensions_mm"]=[*design.outer_dimensions_mm[:2],design.outer_dimensions_mm[2]+cover.thickness_mm]
     (root / "design.json").write_text(json.dumps(manifest, indent=2)+"\n",
                                      encoding="utf-8")
     return root

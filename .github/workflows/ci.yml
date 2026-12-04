@@ -62,6 +62,8 @@ jobs:
         run: python benchmarks/optimization_case.py
       - name: Run sensible storage benchmark
         run: python benchmarks/storage_case.py
+      - name: Run nighttime cover benchmark
+        run: python benchmarks/cover_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

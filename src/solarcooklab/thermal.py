@@ -6,9 +6,10 @@ from scipy.integrate import solve_ivp
 from .materials import MATERIALS, selected_records, resolve_material
 from .radiation import SolarConditions, optical_power
 from .convection import gap_state
+from .cover import exterior_state
 
 SIGMA = 5.670374419e-8
-MODEL_VERSION = "0.4.0"
+MODEL_VERSION = "0.5.0"
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,7 @@ def solar_profile(design, materials, latitude, longitude, altitude_m, start,
 
 def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              rtol=1e-7, atol=1e-8, max_step_s=120., *, ambient_profile_C=None,
-             wind_profile_m_s=None, initial_temperatures_C=None, storage=None):
+             wind_profile_m_s=None, initial_temperatures_C=None, storage=None, cover=None):
     """Integrate sensible heating until user-specified boiling threshold.
 
     The input profile is aperture incident power, not absorbed or transmitted power.
@@ -111,6 +112,8 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     if not all(isfinite(v) and v>0 for v in (output_step_s,rtol,atol,max_step_s)) or t[-1]/output_step_s>10000:
         raise ValueError("Invalid integration or output resolution")
     d=design; u=inputs
+    if cover is not None and np.any(q>0):
+        raise ValueError("Opaque cover requires zero aperture power throughout the stage")
     def boundary(values,default,low,high,name):
         arr=np.full(t.shape,default) if values is None else np.asarray(values,dtype=float)
         if arr.shape!=t.shape or not np.isfinite(arr).all() or np.any(arr<low) or np.any(arr>high):
@@ -160,6 +163,13 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     if storage is not None:
         names.extend(storage.names)
         C.extend([storage.mass(d)*storage.cp_J_kgK/storage.cells]*storage.cells)
+    cover_index=None
+    if cover is not None:
+        cover_index=len(C)
+        names.append("cover")
+        C.append(cover.record(d)["heat_capacity_J_K"])
+        cover_half_G=cover.half_conductance(d)
+        cover_contact_G=Ao/(cover.contact_m2K_W+cover.thickness_mm/1000/(2*cover.conductivity_W_mK))
     C=np.asarray(C)
     hi=u.h_inside_W_m2K
     ho=u.h_outside_base_W_m2K+u.wind_coefficient*u.wind_m_s
@@ -177,6 +187,8 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
         edges.append((1,storage_start,Gtop))
         edges.extend((j,j+1,A*ks/dx) for j in range(storage_start,storage_start+storage.cells-1))
         edges.append((storage_start+storage.cells-1,3,Gbottom))
+    if cover is not None:
+        edges.append((outer_index,cover_index,cover_contact_G))
     if loaded:
         edges += [(1,4,u.pot_contact_W_K),(2,4,hi*u.pot_area_m2),(4,5,u.pot_water_W_K)]
     wall_external=(Ao+outer_sides)/(ins/(2*k)+1/ho) if ho else 0.
@@ -220,21 +232,32 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
             heat[i]-=flow; heat[j]+=flow
         flow=rad_factor*(T[1]**4-T[0]**4)
         heat[1]-=flow; heat[0]+=flow
-        glass_loss=ho*Ao*(T[outer_index]-ambient)+sky_factor*(T[outer_index]**4-sky**4)
+        if cover is None:
+            top_loss=ho*Ao*(T[outer_index]-ambient)+sky_factor*(T[outer_index]**4-sky**4)
+            heat[outer_index]-=top_loss
+        else:
+            _,cover_loss=exterior_state(T[cover_index],ambient,sky,ho,Ao,cover_half_G,cover.emissivity)
+            bypass=cover.bypass_W_K*(T[outer_index]-ambient)
+            heat[cover_index]-=cover_loss
+            heat[outer_index]-=bypass
+            top_loss=cover_loss+bypass
         wall_loss=wall_external*(T[3]-ambient)
-        heat[outer_index]-=glass_loss; heat[3]-=wall_loss
-        ledger=[incident,incident*(glass_total_fraction+plate_fraction),glass_loss+wall_loss]
+        heat[3]-=wall_loss
+        ledger=[incident,incident*(glass_total_fraction+plate_fraction),top_loss+wall_loss]
         if storage is not None:
             top=Gtop*(T[1]-T[storage_start])
             bottom=Gbottom*(T[storage_start+storage.cells-1]-T[3])
             ledger.extend([max(top,0.),max(-top,0.),bottom])
+        ledger.extend([top_loss,wall_loss])
+        if cover is not None:
+            ledger.extend([cover_contact_G*(T[outer_index]-T[cover_index]),cover_loss,bypass])
         return np.r_[heat/C,ledger]
 
     def boil(sec,y):
         return y[5]-(u.boiling_C+273.15)
     boil.terminal=True
     boil.direction=1
-    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,np.zeros(6 if storage is not None else 3)],method="Radau",
+    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[initial,np.zeros(5+(3 if storage is not None else 0)+(3 if cover is not None else 0))],method="Radau",
                   dense_output=True,events=boil if loaded else None,
                   rtol=rtol,atol=atol,max_step=min(max_step_s,float(np.min(np.diff(t)))))
     if not sol.success:
@@ -252,6 +275,29 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
     series.update({"incident_energy_J":Y[n],"absorbed_energy_J":Y[n+1],
                    "signed_external_loss_J":Y[n+2],"stored_energy_J":stored,
                    "energy_residual_J":residual})
+    loss_idx=n+3+(3 if storage is not None else 0)
+    series["signed_top_loss_J"]=Y[loss_idx]
+    series["signed_wall_loss_J"]=Y[loss_idx+1]
+    cover_diagnostics=None
+    if cover is not None:
+        idx=loss_idx+2
+        delta=C[cover_index]*(Y[cover_index]-initial[cover_index])
+        series["cover_energy_change_J"]=delta
+        series["glass_to_cover_J"]=Y[idx]
+        series["cover_exterior_loss_J"]=Y[idx+1]
+        series["cover_bypass_loss_J"]=Y[idx+2]
+        series["cover_energy_residual_J"]=Y[idx]-Y[idx+1]-delta
+        surface=[]
+        for time,Tc in zip(out,Y[cover_index]):
+            Ta=float(np.interp(time,t,ambient_arr))+273.15
+            h_ext=u.h_outside_base_W_m2K+u.wind_coefficient*float(np.interp(time,t,wind_arr))
+            surface.append(exterior_state(Tc,Ta,Ta-u.sky_depression_K,h_ext,Ao,cover_half_G,cover.emissivity)[0]-273.15)
+        series["cover_surface_C"]=np.array(surface)
+        cover_diagnostics={**cover.record(d),"initial_C":float(initial[cover_index]-273.15),
+            "final_C":float(temperature[-1,cover_index]),"final_surface_C":surface[-1],
+            "net_energy_change_J":float(delta[-1]),"net_glass_to_cover_J":float(Y[idx,-1]),
+            "signed_exterior_loss_J":float(Y[idx+1,-1]),"signed_bypass_loss_J":float(Y[idx+2,-1]),
+            "max_abs_cover_residual_J":float(np.max(np.abs(series["cover_energy_residual_J"])))}
     storage_diagnostics=None
     if storage is not None:
         sl=slice(storage_start,storage_start+storage.cells)
@@ -301,7 +347,8 @@ def simulate(design, materials, inputs, times_s, aperture_W, output_step_s=60.,
              "water_sensible_gain_J":water_gain,
              "water_gain_over_aperture_energy":water_gain/float(Y[n,-1]) if loaded and Y[n,-1]>0 else None,
              "capacities_J_K":dict(zip(names,map(float,C))),
-             "storage_diagnostics":storage_diagnostics,"gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
+             "cover_diagnostics":cover_diagnostics,"signed_top_loss_J":float(Y[loss_idx,-1]),
+             "signed_wall_loss_J":float(Y[loss_idx+1,-1]),"storage_diagnostics":storage_diagnostics,"gap_diagnostics":gap_diagnostics,"glass_absorptance_used":glass_alpha,"glazing_layers":d.glazing_layers,
              "glazing_system_transmittance":tau_system,"glass_inner_absorbed_fraction":glass_inner_fraction,
              "glass_outer_absorbed_fraction":glass_outer_fraction,"absorber_fraction_of_aperture":plate_fraction,
              "unallocated_optical_fraction":1-glass_total_fraction-plate_fraction,

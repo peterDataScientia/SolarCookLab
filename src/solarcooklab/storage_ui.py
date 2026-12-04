@@ -1,6 +1,8 @@
 """Sensible storage workbench, using the existing solver and project format."""
 from dataclasses import asdict,replace
 import json
+from .cover import CoverSpec,preset as cover_preset
+from .materials import MATERIAL_CHOICES
 from .storage import PRESETS,StorageSpec,preset
 from .project import run_project,dumps_project
 from .thermal import ThermalInputs,solar_profile
@@ -9,7 +11,7 @@ from .studio import mesh_data,make_figure,export_zip,CAD_EXPORT_CONFIG
 def render_storage(design,materials,site,inputs,show_figure):
     import streamlit as st
     import pandas as pd
-    from .figures import temperatures
+    from .figures import temperatures,evening_comparison
     st.subheader("Thermal energy storage")
     st.caption("Sensible solid slab beneath absorber • charge and discharge • finite-volume temperature gradient")
     with st.expander("Configure storage and evening use"):
@@ -29,7 +31,7 @@ def render_storage(design,materials,site,inputs,show_figure):
         evening=st.number_input("Evening ambient [°C]",-20.,60.,20.,key="tes_ambient")
         load=st.number_input("Evening water load [kg]",0.,10.,1.,.25,key="tes_water")
         water_init=st.number_input("New pot/water temperature [°C]",0.,90.,25.,key="tes_initial")
-        st.caption("Charge with empty cooker. Evening stage forces zero aperture power, retaining all solid temperatures. No lid yet. Pot/water are added only at evening stage; boiling ends that stage.")
+        st.caption("Charge with empty cooker. Evening stage forces zero aperture power, retaining all solid temperatures. Pot/water are added only at evening stage; boiling ends that stage.")
         spec=None
         try:
             kw=dict(cells=cells,upper_contact_m2K_W=contact,lower_contact_m2K_W=contact)
@@ -38,11 +40,38 @@ def render_storage(design,materials,site,inputs,show_figure):
         except ValueError as exc:
             st.warning(str(exc))
         if spec is None: return
+        cover=None
+        use_cover=st.checkbox("Compare removable nighttime cover",value=False,key="tes_cover_on")
+        if use_cover:
+            cover_label=st.selectbox("Cover material",list(MATERIAL_CHOICES["insulation"])+["Custom"],key="tes_cover_material")
+            ct=st.number_input("Cover thickness [mm]",1.,500.,50.,5.,key="tes_cover_thickness")
+            ce=st.number_input("Cover exterior emissivity",.01,1.,.90,.01,key="tes_cover_emissivity")
+            cr=st.number_input("Cover contact resistance [m² K/W]",0.,10.,.005,.001,format="%.4f",key="tes_cover_contact")
+            cb=st.number_input("Edge bypass conductance [W/K]",0.,100.,0.,.05,key="tes_cover_bypass")
+            cover_temp=st.number_input("Cover temperature at installation [°C]",-20.,150.,20.,key="tes_cover_initial")
+            kw=dict(emissivity=ce,contact_m2K_W=cr,bypass_W_K=cb)
+            try:
+                if cover_label=="Custom":
+                    cn=st.text_input("Custom cover name","Local insulation",key="tes_cover_name")
+                    cd=st.number_input("Cover density [kg/m³]",1.,25000.,140.,key="tes_cover_density")
+                    cc=st.number_input("Cover specific heat [J/kg K]",1.,10000.,1800.,key="tes_cover_cp")
+                    ck=st.number_input("Cover conductivity [W/m K]",.001,500.,.041,format="%.3f",key="tes_cover_k")
+                    cs=st.text_input("Cover property source",key="tes_cover_source")
+                    cbase=st.text_input("Cover property basis",key="tes_cover_basis")
+                    cover=CoverSpec(cn,cd,cc,ck,ct,cs,cbase,**kw)
+                else:
+                    cover=cover_preset(cover_label,ct,**kw)
+                st.write(cover.record(design))
+            except ValueError as exc:
+                st.warning(str(exc)); return
+            st.caption("Ideal full-glazing opaque cover, installed at evening stage. Edge bypass is an assumed conductance. Material fire and temperature suitability are not certified.")
+        else:
+            cover_temp=None
         st.write(spec.record(design))
         if st.checkbox("Show storage CAD",key="tes_cad"):
-            m=mesh_data(design,spec)
+            m=mesh_data(design,spec,cover)
             st.plotly_chart(make_figure(m,list(m),.15),theme=None,config=CAD_EXPORT_CONFIG,use_container_width=True)
-        signature=(design,tuple(materials.items()),spec,tuple(site.items()),inputs,charge,discharge,evening,load,water_init)
+        signature=(design,tuple(materials.items()),spec,tuple(site.items()),inputs,charge,discharge,evening,load,water_init,cover,cover_temp)
         if st.button("Run storage comparison",key="tes_run"):
             st.session_state.pop("tes_result",None)
             try:
@@ -59,12 +88,22 @@ def render_storage(design,materials,site,inputs,show_figure):
                    "stages":[{"name":"Daytime charge","profile":profile,"profile_source":"Existing optical model; clear-sky or constant manual DNI/DHI"},stage2]}
                 baseline={k:v for k,v in p.items() if k!="storage"}
                 results={"with_storage":run_project(p),"without_storage":run_project(baseline)}
+                if cover is not None:
+                    import copy
+                    covered=copy.deepcopy(p)
+                    covered["cover"]=asdict(cover)
+                    covered["stages"][1]["cover_on"]=True
+                    covered["stages"][1].setdefault("initial_temperatures_C",{})["cover"]=cover_temp
+                    cover_only={k:v for k,v in covered.items() if k!="storage"}
+                    results["cover_only"]=run_project(cover_only)
+                    results["storage_and_cover"]=run_project(covered)
                 st.session_state["tes_result"]=(signature,results)
             except (ValueError,RuntimeError,TypeError,KeyError) as exc: st.error(str(exc))
         result=st.session_state.get("tes_result")
         if result and result[0]==signature:
             results=result[1]
             rows=[]
+            show_figure("evening_comparison",evening_comparison(results))
             for name,res in results.items():
                 for stg in res["stages"]:
                     frame=pd.DataFrame(stg["series"])
@@ -76,10 +115,12 @@ def render_storage(design,materials,site,inputs,show_figure):
                                  "water_gain_kJ":None if summ["water_sensible_gain_J"] is None else summ["water_sensible_gain_J"]/1000,
                                  "storage_net_change_kJ":None if sd is None else sd["net_energy_change_J"]/1000,
                                  "storage_return_to_absorber_kJ":None if sd is None else sd["gross_return_to_absorber_J"]/1000,
+                                 "top_loss_kJ":summ["signed_top_loss_J"]/1000,
+                                 "wall_loss_kJ":summ["signed_wall_loss_J"]/1000,
                                  "threshold_reached":summ["boiling_reached"]})
             st.dataframe(rows,hide_index=True)
             st.caption("Compare actual simulated duration and threshold status. Storage return to absorber is not useful cooking energy; water gain measures water sensible heating.")
             st.download_button("Download storage results JSON",json.dumps(results,indent=2,allow_nan=False),"SolarCookLab-TES.json","application/json")
-            st.download_button("Save storage project",dumps_project(results["with_storage"]["project"]),"SolarCookLab-TES-project.json","application/json")
+            st.download_button("Save storage project",dumps_project(results.get("storage_and_cover",results["with_storage"])["project"]),"SolarCookLab-TES-project.json","application/json")
         if st.checkbox("Prepare storage CAD ZIP",key="tes_export"):
-            st.download_button("Download storage CAD ZIP",export_zip(design,materials,spec),"SolarCookLab-TES-CAD.zip","application/zip")
+            st.download_button("Download storage CAD ZIP",export_zip(design,materials,spec,cover),"SolarCookLab-TES-CAD.zip","application/zip")

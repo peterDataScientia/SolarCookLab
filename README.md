@@ -2,7 +2,7 @@
 
 Python toolkit for parametric solar box cooker design and thermal simulation.
 
-**Status:** early development (0.1.0.dev0). CAD geometry only; not validated for engineering predictions.
+**Status:** early development (0.1.0.dev0). CAD, material reference data and preliminary optical modelling; not validated for engineering predictions.
 
 ## Quick start
 
@@ -32,6 +32,8 @@ streamlit run streamlit_app.py
 ```
 
 For Streamlit Community Cloud, choose this repository, branch main, entry point streamlit_app.py, and Python 3.12. The root requirements.txt and packages.txt specify dependencies. Hosted deployment has not yet been verified; the repository uses SHA-256 Git objects, which some hosting checkout implementations may not support.
+
+The solar radiation panel estimates position, clear-sky or manual DNI/DHI, direct shading, reflector interception and transmitted aperture power. See [optical model and limitations](docs/radiation.md).
 
 ## Roadmap
 

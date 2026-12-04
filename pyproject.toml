@@ -8,7 +8,7 @@ version = "0.1.0.dev0"
 description = "Parametric solar box cooker design and thermal simulation"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["numpy>=1.26", "pvlib>=0.11,<1"]
 
 [project.optional-dependencies]
 cad = ["cadquery>=2.5,<3"]

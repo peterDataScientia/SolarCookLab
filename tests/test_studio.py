@@ -49,4 +49,4 @@ def test_streamlit_app():
     assert app.metric[0].value == "0.300 m²"
     app.button[0].click().run()
     assert not app.exception
-    assert len(app.get("download_button")) == 1
+    assert len(app.get("download_button")) == 2

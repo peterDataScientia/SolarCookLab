@@ -154,6 +154,25 @@ def render_validation(show_figure):
             st.dataframe(report["rows"],hide_index=True)
             show_figure("receiver_sensitivity_"+scenario_exp,receiver_sensitivity_plot(report,scenario_exp))
             st.download_button("Download mechanism sensitivity",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-sensitivity.json","application/json")
+    with st.expander("Prescribed absorber thermal diagnostic"):
+        st.caption("Measured absorber temperature drives the internal domain; only PCM temperatures are predicted. Optical performance is not assessed.")
+        diag_exp=st.selectbox("Diagnostic experiment",["potatoes","rice"],key="receiver_diag_exp")
+        if st.button("Run internal thermal diagnostic",key="receiver_diag_run"):
+            st.session_state.pop("receiver_diag",None)
+            try:
+                from .receiver_diagnostic import diagnostic
+                with st.spinner("Running prescribed-boundary scenarios"):
+                    st.session_state["receiver_diag"]=(diag_exp,diagnostic(names=(diag_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        dd=st.session_state.get("receiver_diag")
+        if dd and dd[0]==diag_exp:
+            report=dd[1]
+            from .figures import receiver_diagnostic_plot
+            st.caption(report["limitations"])
+            st.dataframe(report["rows"],hide_index=True)
+            for field in ("lower_pcm_C","upper_pcm_C"):
+                show_figure("receiver_diagnostic_"+diag_exp+"_"+field,receiver_diagnostic_plot(report,diag_exp,field))
+            st.download_button("Download thermal diagnostic",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-diagnostic.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

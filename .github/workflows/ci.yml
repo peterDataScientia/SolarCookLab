@@ -84,6 +84,8 @@ jobs:
         run: python benchmarks/receiver_assessment_case.py
       - name: Run receiver mechanism sensitivity
         run: python benchmarks/receiver_sensitivity_case.py
+      - name: Run prescribed absorber diagnostic
+        run: python benchmarks/receiver_diagnostic_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

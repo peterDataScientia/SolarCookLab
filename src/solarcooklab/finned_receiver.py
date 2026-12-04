@@ -33,6 +33,7 @@ class ReceiverInputs:
     contact_m2K_W: float=0.
     absorber_contact_m2K_W: float=0.
     liquid_vertical_multiplier: float=1.
+    liquid_conductivity_ratio: float=1.
     optical_time_tilt: float=0.
     fins: bool=True
     limit_C: float=400.
@@ -42,6 +43,7 @@ class ReceiverInputs:
         if not 2<=self.mesh_mm<=20 or not 1<=self.max_step_s<=120: raise ValueError("Mesh 2–20 mm; integration max step 1–120 s")
         if not .5<=self.fin_gap_mm<=10 or not .1<=self.pcm_mass_kg<=5: raise ValueError("Invalid fin clearance or PCM mass")
         if not 0<=self.optical_fraction<=1 or not 0<=self.absorber_emissivity<=1: raise ValueError("Invalid optical fractions")
+        if not .25<=self.liquid_conductivity_ratio<=3.: raise ValueError('Liquid conductivity ratio 0.25–3')
         if not 1<=self.liquid_vertical_multiplier<=10 or abs(self.optical_time_tilt)>.4:
             raise ValueError("Liquid multiplier 1–10; optical time tilt −0.4 to 0.4")
         if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W,self.absorber_contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
@@ -95,10 +97,14 @@ def mesh(u):
     mass=np.r_[pcmvol.ravel()*u.pcm_mass_kg/pcmvol.sum(),metal[metal>0]*2700.,
         pi*.08**2*u.absorber_thickness_mm/1000*7900.,u.pot_mass_kg]
     cp=np.r_[np.zeros(pcm_idx.size),np.full(np.count_nonzero(metal),896.),500.,896.]
-    edges=[];vertical=[]
+    edges=[];vertical=[];conductive=[]
     def add(a,b,area,dist_a,dist_b,ka,kb,contact=0.):
         if area>1e-15:
-            edges.append((int(a),int(b),float(area/(dist_a/ka+dist_b/kb+contact))))
+            ra,rb=dist_a/ka,dist_b/kb
+            g=area/(ra+rb+contact)
+            edges.append((int(a),int(b),float(g)))
+            if a<pcm_idx.size or b<pcm_idx.size:
+                conductive.append((int(a),int(b),area,ra,rb,contact,g,float(a<pcm_idx.size),float(b<pcm_idx.size)))
     k=.8;al=167.;steel=16.
     # x faces: partition the shared chord into PCM/metal and remaining PCM paths.
     for j in range(nz):
@@ -137,7 +143,7 @@ def mesh(u):
     side=np.zeros(n);side[:pcm_idx.size]=np.outer(dz,arcs).ravel()
     return dict(xe=xe,ze=ze,xc=xc,zc=zc,pcm_idx=pcm_idx,fin_idx=fin_idx,n=n,bottom=bottom,top=top,
         mass=mass,cp=cp,L=L,side=side,pcm_volume_m3=float(pcmvol.sum()),fin_volume_m3=float(metal.sum()),
-        fin_mass_kg=float(metal.sum()*2700),pcmvol=pcmvol,metal=metal,vertical=np.asarray(vertical,float).reshape(-1,3))
+        fin_mass_kg=float(metal.sum()*2700),pcmvol=pcmvol,metal=metal,vertical=np.asarray(vertical,float).reshape(-1,3),conductive=np.asarray(conductive,float).reshape(-1,9))
 
 def _liquid_gate(T):
     """Smooth nominal melt-progress proxy and derivative; not measured phase fraction."""
@@ -167,13 +173,36 @@ def _optical_profile(t,q,u):
         raise ValueError("Time-varying optical fraction leaves physical [0,1] range")
     return fraction
 
-def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
+def _conductivity_correction(Ta,Tb,area,ra,rb,contact,g0,pa,pb,ratio):
+    """Change only PCM half-cell resistance, keeping metal/contact unchanged."""
+    fa,dfa=_liquid_gate(Ta);fb,dfb=_liquid_gate(Tb)
+    ka=1+(ratio-1)*pa*fa;kb=1+(ratio-1)*pb*fb
+    den=ra/ka+rb/kb+contact
+    g=area/den
+    ga=g/den*ra*(ratio-1)*pa*dfa/ka**2
+    gb=g/den*rb*(ratio-1)*pb*dfb/kb**2
+    delta=Ta-Tb
+    return (g-g0)*delta,ga*delta+g-g0,gb*delta-(g-g0)
+
+def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_boundary_C=None):
     t=np.asarray(time_s,float);q=np.asarray(beam_W_m2,float);amb=np.asarray(ambient_C,float)
     if t.ndim!=1 or len(t)<2 or q.shape!=t.shape or amb.shape!=t.shape or not np.isfinite([t,q,amb]).all() or t[0]!=0 or np.any(np.diff(t)<=0) or t[-1]>86400 or np.any(q<0): raise ValueError("Invalid charging profile")
     if np.any((amb<-40)|(amb>80)): raise ValueError("Ambient outside model range")
     start=np.asarray(initial,float)
     if start.shape!=(3,) or not np.isfinite(start).all() or np.any(start>=u.limit_C) or np.any(start<-40): raise ValueError("Initial absorber/lower/upper temperatures required")
+    forced=absorber_boundary_C is not None
+    if forced:
+        bc=np.asarray(absorber_boundary_C,float)
+        if bc.shape!=t.shape or not np.isfinite(bc).all() or np.any(bc>=u.limit_C) or np.any(bc<-40) or abs(bc[0]-start[0])>1e-8:
+            raise ValueError("Prescribed absorber profile must match time and initial state and remain below limit")
+        if np.any(q!=0) or u.optical_time_tilt!=0: raise ValueError("Prescribed-boundary mode excludes solar input and optical ramps")
     m=mesh(u);n=m["n"];np_=m["pcm_idx"].size;mass=m["mass"];cp=m["cp"]
+    bottom=m["bottom"]
+    # The fixed absorber energy slot is not part of diagnostic storage.
+    # It is held constant and the boundary value overrides decoded temperature.
+    mask_dynamic=np.ones(n)
+    if forced: mask_dynamic[bottom]=0.
+    dynamic=diags(mask_dynamic)
     # Lower probe at 10 mm, upper at 60 mm. Lateral location unreported:
     # use x=10 mm midway between central and adjacent fins, symmetric plane.
     z=m["zc"];x=m["xc"]
@@ -198,16 +227,20 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         H=T*mass*cp
         H[:np_]=1000*mass[:np_]*salt_enthalpy_kJ_kg(T[:np_])
         return H
-    def decode(E):
+    def decode(E,sec):
         T=np.empty(n);T[:np_]=_salt_T(E[:np_]/(1000*mass[:np_]))
         T[np_:]=E[np_:]/(mass[np_:]*cp[np_:])
+        if forced: T[bottom]=np.interp(sec,t,bc)
         return T
     E0=encode(T0);A=pi*.08**2
-    optical=_optical_profile(t,q,u)
+    optical=(lambda sec:0.) if forced else _optical_profile(t,q,u)
     va,vb,vg=m['vertical'].T;va=va.astype(int);vb=vb.astype(int)
     enhance=u.liquid_vertical_multiplier>1.
+    variable_k=u.liquid_conductivity_ratio!=1.
+    ca,cb,*cr=m['conductive'].T;ca=ca.astype(int);cb=cb.astype(int)
+    def correction(T): return _conductivity_correction(T[ca],T[cb],*cr,u.liquid_conductivity_ratio)
     def rhs(sec,y):
-        T=decode(y[:n]);ta=float(np.interp(sec,t,amb));I=float(np.interp(sec,t,q))*1.13
+        T=decode(y[:n],sec);ta=float(np.interp(sec,t,amb));I=float(np.interp(sec,t,q))*1.13
         gain=I*optical(sec)
         Tb=T[m["bottom"]];Tt=T[m["top"]]
         bot=A*(u.bottom_h_W_m2K*(Tb-ta)+SIGMA*u.absorber_emissivity*((Tb+273.15)**4-(ta+273.15)**4))
@@ -216,8 +249,17 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         if enhance:
             extra,_,_=_vertical_extra(T[va],T[vb],vg,u.liquid_vertical_multiplier)
             np.add.at(heat,va,-extra);np.add.at(heat,vb,extra)
+        if variable_k:
+            extra,_,_=correction(T)
+            np.add.at(heat,ca,-extra);np.add.at(heat,cb,extra)
+        if forced:
+            # Remove the absorber equation and its exterior losses.
+            # The net conductive flow into the remaining domain is the input.
+            gain=-(heat[bottom]+bot)
+            heat[bottom]=0.
+            bot=0.
         return np.r_[heat,I,gain,bot,side.sum(),top]
-    def cutoff(sec,y): return u.limit_C-np.max(decode(y[:n]))
+    def cutoff(sec,y): return u.limit_C-np.max(decode(y[:n],sec))
     cutoff.terminal=True;cutoff.direction=-1
     # Analytic piecewise Jacobian: derivative of heat flux with respect to
     # enthalpy. One-sided derivative at cp knots, consistent with inverse.
@@ -227,7 +269,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     side_coeff=u.side_U_W_m2K*m["side"]
     top_coeff=u.top_U_W_m2K*A
     def jac(sec,y):
-        T=decode(y[:n])
+        T=decode(y[:n],sec)
         inv=np.empty(n)
         inv[:np_]=1/(mass[:np_]*cps[np.searchsorted(hk,y[:np_]/(1000*mass[:np_]),side="right")])
         inv[np_:]=1/(mass[np_:]*cp[np_:])
@@ -239,17 +281,27 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         if enhance:
             _,da,db=_vertical_extra(T[va],T[vb],vg,u.liquid_vertical_multiplier)
             JT=JT+coo_matrix((np.r_[-da,-db,da,db],(np.r_[va,va,vb,vb],np.r_[va,vb,va,vb])),shape=(n,n)).tocsr()
+        if variable_k:
+            _,da,db=correction(T)
+            JT=JT+coo_matrix((np.r_[-da,-db,da,db],(np.r_[ca,ca,cb,cb],np.r_[ca,cb,ca,cb])),shape=(n,n)).tocsr()
+        if forced: inv[bottom]=0.
         J=JT@diags(inv)
         ledger=np.zeros((5,n))
         ledger[2,m["bottom"]]=bot_coeff*inv[m["bottom"]]
         ledger[3]=side_coeff*inv
         ledger[4,m["top"]]=top_coeff*inv[m["top"]]
+        if forced:
+            # External boundary flux is negative absorber conduction row;
+            # exterior absorber losses are excluded and its state is fixed.
+            ledger[1]=-J.getrow(bottom).toarray().ravel()
+            ledger[2]=0.
+            J=dynamic@J
         return bmat([[J,csr_matrix((n,5))],[csr_matrix(ledger),csr_matrix((5,5))]],format="csc")
     sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[E0,np.zeros(5)],method="BDF",jac=jac,dense_output=True,
         rtol=2e-6,atol=.002,max_step=u.max_step_s,events=cutoff)
     if not sol.success: raise RuntimeError(sol.message)
     end=float(sol.t[-1]);out=np.unique(np.r_[np.arange(0,end,60.),t[t<=end],end])
-    Y=sol.sol(out);T=np.column_stack([decode(v) for v in Y[:n].T]).T
+    Y=sol.sol(out);T=np.column_stack([decode(v,sec) for v,sec in zip(Y[:n].T,out)]).T
     if not np.isfinite(Y).all() or not np.isfinite(T).all(): raise RuntimeError("Nonfinite receiver solution")
     pcm=T[:,:np_].reshape(-1,len(z),len(x))
     probe=pcm@w
@@ -267,9 +319,14 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     series["mean_melt_progress_proxy"]=(phase@mass[:np_]/u.pcm_mass_kg).tolist()
     series["optical_fraction"]=[float(optical(sec)) for sec in out]
     series["extra_upward_heat_transfer_W"]=[float(_vertical_extra(v[va],v[vb],vg,u.liquid_vertical_multiplier)[0].sum()) if enhance else 0. for v in T]
+    if forced:
+        series["boundary_heat_J"]=series.pop("absorbed_J")
+        series["domain_stored_J"]=series.pop("total_stored_J")
+        for key in ("incident_J","bottom_loss_J","optical_fraction"): series.pop(key)
+        # No solar-energy inference: boundary heat is calculated conductive input.
     last_fin=np.zeros((len(z),len(x)));mask=m["fin_idx"]>=0
     last_fin[mask]=T[-1,m["fin_idx"][mask]]
-    return {"inputs":asdict(u),"summary":{"duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
+    return {"inputs":asdict(u),"summary":{"boundary_mode":"prescribed_absorber" if forced else "solar_forward","duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
         "nodes":int(n),"pcm_nodes":int(np_),"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
         "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
         "probe_x_m":probe_x,"probe_target_x_m":.01,"accepted_solver_steps":int(len(sol.t)-1),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
@@ -278,11 +335,14 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         "mesh":{"x_edges_m":m["xe"].tolist(),"z_edges_m":m["ze"].tolist(),"final_pcm_C":pcm[-1].tolist(),
                 "final_fin_C":last_fin.tolist(),"fin_mask":mask.tolist()}}
 
-def experiment(name,u=ReceiverInputs()):
-    a=np.asarray(CHARGE[name],float);result=solve(a[:,0]*60,a[:,-1],a[:,4],a[0,1:4],u)
+def experiment(name,u=ReceiverInputs(),*,prescribed_absorber=False):
+    a=np.asarray(CHARGE[name],float)
+    result=solve(a[:,0]*60,np.zeros(len(a)) if prescribed_absorber else a[:,-1],a[:,4],a[0,1:4],u,
+        absorber_boundary_C=a[:,1] if prescribed_absorber else None)
     s=result["series"];ts=np.asarray(s["time_s"]);metrics={}
     rows=[]
     for j,field in enumerate(("absorber_C","lower_pcm_C","upper_pcm_C"),1):
+        if prescribed_absorber and field=="absorber_C": continue
         valid=(a[:,0]>0)&(a[:,0]*60<=ts[-1]+1e-8)
         obs=a[valid,j];pred=np.interp(a[valid,0]*60,ts,s[field]);e=pred-obs
         metrics[field]={"matched":len(e),"total":len(a)-1,"rmse_C":float(np.sqrt(np.mean(e**2))) if len(e) else None,

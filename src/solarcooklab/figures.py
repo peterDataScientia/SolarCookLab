@@ -315,3 +315,23 @@ def receiver_sensitivity_plot(report,name):
         style_axes(ax,xlabel="Charging time [min]",ylabel="Upper PCM temperature [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.22),ncol=3)
         return fig
+
+
+def receiver_diagnostic_plot(report,name,field="upper_pcm_C"):
+    import numpy as np
+    if field not in ("lower_pcm_C","upper_pcm_C"): raise ValueError("Only PCM probes are predicted")
+    with style_context():
+        fig=_figure((165,115));ax=fig.subplots()
+        s=report["forward"][name]["series"]
+        ax.plot(np.array(s["time_s"])/60,s[field],color="#888888",ls="--",lw=2,label="Solar forward")
+        for scenario,color,style in (("baseline","#233C52","-"),("liquid_k_half","#16806C","-"),("liquid_k_1_5x","#D18420","-"),("liquid_k_2x","#B43D32","-"),("contact_zero","#7897A6",":"),("contact_half","#7852A0",":"),("contact_double","#1463A3",":")):
+            c=report["cases"].get(name+"__"+scenario)
+            if c:
+                s=c["series"]
+                ax.plot(np.array(s["time_s"])/60,s[field],color=color,ls=style,lw=1.8,label=scenario.replace("_"," "))
+        obs=report["cases"][name+"__baseline"]["observations"]
+        ax.scatter([r["time_s"]/60 for r in obs],[r[field] for r in obs],facecolors="white",edgecolors="#222222",s=26,label="Measured PCM",zorder=5)
+        ax.axhspan(210,220,color="#C7A96B",alpha=.14)
+        style_axes(ax,xlabel="Charging time [min]",ylabel=("Upper" if field=="upper_pcm_C" else "Lower")+" PCM temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.23),ncol=3)
+        return fig

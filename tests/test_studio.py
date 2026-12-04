@@ -44,9 +44,9 @@ def test_streamlit_app():
     app.run()
     assert not app.exception
     assert app.metric[0].value == "0.250 m²"
-    app.number_input[0].set_value(600).run()
+    app.number_input(key="cavity_length_mm").set_value(600).run()
     assert not app.exception
     assert app.metric[0].value == "0.300 m²"
-    app.button[0].click().run()
+    next(button for button in app.button if button.label == "Prepare CAD download").click().run()
     assert not app.exception
     assert len(app.get("download_button")) == 2

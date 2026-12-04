@@ -26,7 +26,7 @@ st.info("Geometry and optical modelling preview. Thermal simulation and experime
 with st.sidebar:
     st.header("Geometry")
     st.caption("Clear cavity dimensions • millimetres")
-    length = st.number_input("Length (mm)", 150, 2000, 500, 25)
+    length = st.number_input("Length (mm)", 150, 2000, 500, 25, key="cavity_length_mm")
     width = st.number_input("Width (mm)", 150, 2000, 500, 25)
     height = st.number_input("Height (mm)", 80, 1000, 250, 10)
     insulation = st.number_input("Insulation (mm)", 5, 200, 50, 5)

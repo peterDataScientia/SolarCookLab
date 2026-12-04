@@ -30,3 +30,13 @@ def test_experiment():
     assert r["summary"]["duration_s"]>600
     assert r["metrics"]["lower_pcm_C"]["matched"]>=1
     assert not r["validated"]
+
+
+def test_strict_json_and_refined_mesh():
+    import json
+    r=experiment("potatoes",ReceiverInputs(mesh_mm=5))
+    json.dumps(r,allow_nan=False)
+    assert r["summary"]["max_abs_energy_residual_J"]<.1
+    assert r["summary"]["nodes"]>0
+    assert type(r["summary"]["nodes"]) is int
+    assert type(r["summary"]["pcm_nodes"]) is int

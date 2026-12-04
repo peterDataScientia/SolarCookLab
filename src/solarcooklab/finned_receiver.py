@@ -6,7 +6,7 @@ not a full 3D CFD model or fabrication design.
 from dataclasses import dataclass,asdict
 from math import pi,sqrt,asin,ceil,isfinite
 import numpy as np
-from scipy.sparse import coo_matrix,diags
+from scipy.sparse import coo_matrix,diags,bmat,csr_matrix
 from scipy.integrate import solve_ivp
 from .external_reference import salt_enthalpy_kJ_kg
 from .external_reference_data import CHARGE,SALT_SOURCE
@@ -166,14 +166,34 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         return np.r_[heat,I,gain,bot,side.sum(),top]
     def cutoff(sec,y): return u.limit_C-np.max(decode(y[:n]))
     cutoff.terminal=True;cutoff.direction=-1
-    # Sparse temperature coupling + cumulative energy ledgers.
-    L=m["L"];ii,jj=L.nonzero()
-    sparsity=coo_matrix((np.ones(len(ii)+n+5*n),(np.r_[ii,np.arange(n),np.repeat(np.arange(n,n+5),n)],np.r_[jj,np.arange(n),np.tile(np.arange(n),5)])),shape=(n+5,n+5)).tocsr()
-    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[E0,np.zeros(5)],method="BDF",jac_sparsity=sparsity,dense_output=True,
+    # Analytic piecewise Jacobian: derivative of heat flux with respect to
+    # enthalpy. One-sided derivative at cp knots, consistent with inverse.
+    L=m["L"]
+    hk=salt_enthalpy_kJ_kg(np.array([110.,120.,210.,220.]))
+    cps=1000*np.array([.75,4.1,1.4,12.,1.6])
+    side_coeff=u.side_U_W_m2K*m["side"]
+    top_coeff=u.top_U_W_m2K*A
+    def jac(sec,y):
+        T=decode(y[:n])
+        inv=np.empty(n)
+        inv[:np_]=1/(mass[:np_]*cps[np.searchsorted(hk,y[:np_]/(1000*mass[:np_]),side="right")])
+        inv[np_:]=1/(mass[np_:]*cp[np_:])
+        bot_coeff=A*(u.bottom_h_W_m2K+4*SIGMA*u.absorber_emissivity*(T[m["bottom"]]+273.15)**3)
+        loss=side_coeff.copy()
+        loss[m["bottom"]]+=bot_coeff
+        loss[m["top"]]+=top_coeff
+        J=(L-diags(loss))@diags(inv)
+        ledger=np.zeros((5,n))
+        ledger[2,m["bottom"]]=bot_coeff*inv[m["bottom"]]
+        ledger[3]=side_coeff*inv
+        ledger[4,m["top"]]=top_coeff*inv[m["top"]]
+        return bmat([[J,csr_matrix((n,5))],[csr_matrix(ledger),csr_matrix((5,5))]],format="csc")
+    sol=solve_ivp(rhs,(0,float(t[-1])),np.r_[E0,np.zeros(5)],method="BDF",jac=jac,dense_output=True,
         rtol=2e-6,atol=.002,max_step=u.max_step_s,events=cutoff)
     if not sol.success: raise RuntimeError(sol.message)
     end=float(sol.t[-1]);out=np.unique(np.r_[np.arange(0,end,60.),t[t<=end],end])
     Y=sol.sol(out);T=np.column_stack([decode(v) for v in Y[:n].T]).T
+    if not np.isfinite(Y).all() or not np.isfinite(T).all(): raise RuntimeError("Nonfinite receiver solution")
     pcm=T[:,:np_].reshape(-1,len(z),len(x))
     # Interpolate z at reported heights. Nearest x column represents unknown probe position.
     low=np.array([np.interp(.01,z,v[:,col]) for v in pcm]);high=np.array([np.interp(.06,z,v[:,col]) for v in pcm])
@@ -189,7 +209,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     last_fin=np.zeros((len(z),len(x)));mask=m["fin_idx"]>=0
     last_fin[mask]=T[-1,m["fin_idx"][mask]]
     return {"inputs":asdict(u),"summary":{"duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
-        "nodes":n,"pcm_nodes":np_,"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
+        "nodes":int(n),"pcm_nodes":int(np_),"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
         "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
         "probe_x_m":float(x[col]),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
         "max_abs_energy_residual_J":float(np.max(abs(residual))),"pcm_stored_kJ":float(saltgain[-1]/1000),

@@ -114,6 +114,28 @@ def render_validation(show_figure):
             show_figure("finned_receiver_curves",finned_receiver_plot(case))
             show_figure("finned_receiver_field",finned_receiver_field(case))
             st.download_button("Download finned receiver report",json.dumps(case,indent=2,allow_nan=False),"SolarCookLab-finned-receiver.json","application/json")
+    with st.expander("Finned receiver inverse assessment"):
+        st.caption("Fit potatoes only; unchanged parameters transferred to rice. Exploratory retrospective assessment, not validation.")
+        if st.button("Run bounded receiver calibration",key="receiver_fit_run"):
+            st.session_state.pop("receiver_fit",None)
+            try:
+                from .receiver_assessment import assess
+                with st.spinner("Solving bounded inverse problem"):
+                    st.session_state["receiver_fit"]=assess(include_resolution=False)
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        fit=st.session_state.get("receiver_fit")
+        if fit:
+            st.write(fit["parameters"])
+            st.write("Active bounds:",fit["active_bounds"])
+            st.write("Optimizer:",fit["optimizer_message"])
+            st.caption(fit["limitations"])
+            from .figures import finned_receiver_plot
+            rows=[]
+            for name,c in fit["cases"].items():
+                rows.extend({"case":name,"sensor":k,**v} for k,v in c["metrics"].items())
+                show_figure("receiver_fit_"+name,finned_receiver_plot(c))
+            st.dataframe(rows,hide_index=True)
+            st.download_button("Download receiver assessment",json.dumps(fit,indent=2,allow_nan=False),"SolarCookLab-receiver-assessment.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

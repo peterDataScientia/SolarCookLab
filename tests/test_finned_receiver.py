@@ -40,3 +40,37 @@ def test_strict_json_and_refined_mesh():
     assert r["summary"]["nodes"]>0
     assert type(r["summary"]["nodes"]) is int
     assert type(r["summary"]["pcm_nodes"]) is int
+
+def test_common_support_and_probe():
+    from solarcooklab.finned_receiver import compare_resolution
+    a=solve([0,600],[100,100],[30,30],[30,30,30],ReceiverInputs(mesh_mm=10))
+    b=solve([0,300],[100,100],[30,30],[30,30,30],ReceiverInputs(mesh_mm=5))
+    rows=compare_resolution([a,b])
+    assert all(r["common_duration_s"]==300 for r in rows)
+    assert rows[1]["upper_pcm_C_common_max_abs_difference"]==0.
+    assert abs(rows[0]["probe_x_m"]-.01)<1e-10
+
+def test_absorber_contact_only():
+    a=mesh(ReceiverInputs(mesh_mm=10))
+    b=mesh(ReceiverInputs(mesh_mm=10,absorber_contact_m2K_W=.005))
+    diff=(b["L"]-a["L"]).tocoo()
+    assert diff.nnz>0
+    assert all(x==y or x==a["bottom"] or y==a["bottom"] for x,y in zip(diff.row,diff.col))
+
+def test_fit_residual_penalty_and_bounds():
+    from solarcooklab.receiver_assessment import residuals,inputs,START,LOW,HIGH
+    r=experiment("potatoes",ReceiverInputs(mesh_mm=10))
+    e=residuals(r,"potatoes")
+    assert e.shape==(33,)
+    assert np.count_nonzero(e>=150)>=3*(11-r["metrics"]["absorber_C"]["matched"])
+    assert np.all(START>LOW) and np.all(START<HIGH)
+    assert inputs(START).absorber_contact_m2K_W==START[2]
+
+def test_inverse_assessment_smoke():
+    import json
+    from solarcooklab.receiver_assessment import assess
+    a=assess(max_nfev=1,include_resolution=False)
+    json.dumps(a,allow_nan=False)
+    assert set(a["cases"])=={"potatoes_calibration","rice_retrospective_transfer"}
+    assert a["cases"]["potatoes_calibration"]["inputs"]==a["cases"]["rice_retrospective_transfer"]["inputs"]
+    assert not a["validated"]

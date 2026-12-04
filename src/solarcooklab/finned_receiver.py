@@ -3,7 +3,7 @@
 Separate PCM and aluminium enthalpy states; reduced dimensional approximation,
 not a full 3D CFD model or fabrication design.
 """
-from dataclasses import dataclass,asdict
+from dataclasses import dataclass,asdict,replace
 from math import pi,sqrt,asin,ceil,isfinite
 import numpy as np
 from scipy.sparse import coo_matrix,diags,bmat,csr_matrix
@@ -31,6 +31,7 @@ class ReceiverInputs:
     absorber_thickness_mm: float=1.5
     pot_mass_kg: float=.3
     contact_m2K_W: float=0.
+    absorber_contact_m2K_W: float=0.
     fins: bool=True
     limit_C: float=400.
     def __post_init__(self):
@@ -39,7 +40,7 @@ class ReceiverInputs:
         if not 2<=self.mesh_mm<=20 or not 1<=self.max_step_s<=120: raise ValueError("Mesh 2–20 mm; integration max step 1–120 s")
         if not .5<=self.fin_gap_mm<=10 or not .1<=self.pcm_mass_kg<=5: raise ValueError("Invalid fin clearance or PCM mass")
         if not 0<=self.optical_fraction<=1 or not 0<=self.absorber_emissivity<=1: raise ValueError("Invalid optical fractions")
-        if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
+        if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W,self.absorber_contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
         if self.absorber_thickness_mm<=0 or self.pot_mass_kg<=0 or not 250<=self.limit_C<=500 or type(self.fins) is not bool: raise ValueError("Invalid metal capacity or temperature limit")
 
 def _split(breaks,step):
@@ -119,7 +120,7 @@ def mesh(u):
             if a1>a0: add(a,fin_idx[j+1,l],a1-a0,da,db,k,al,u.contact_m2K_W)
             if a0>a1: add(fin_idx[j,l],b,a0-a1,da,db,al,k,u.contact_m2K_W)
     for l in range(nx):
-        add(bottom,pcm_idx[0,l],area[l],u.absorber_thickness_mm/2000,dz[0]/2,steel,k,u.contact_m2K_W)
+        add(bottom,pcm_idx[0,l],area[l],u.absorber_thickness_mm/2000,dz[0]/2,steel,k,u.contact_m2K_W+u.absorber_contact_m2K_W)
         af=metal[-1,l]/dz[-1]
         add(pcm_idx[-1,l],top,area[l]-af,dz[-1]/2,.001,k,al,u.contact_m2K_W)
         if af: add(fin_idx[-1,l],top,af,dz[-1]/2,.001,al,al)
@@ -142,7 +143,19 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     # Lower probe at 10 mm, upper at 60 mm. Lateral location unreported:
     # use x=10 mm midway between central and adjacent fins, symmetric plane.
     z=m["zc"];x=m["xc"]
-    col=int(np.argmin(abs(x-.01)))
+    # Interpolate in x using pure-PCM columns in the central inter-fin gap.
+    # Exclude mixed fin strips, whose PCM state represents unresolved chord ends.
+    eligible=np.flatnonzero((x>FIN_THICKNESS/2)&(x<.02-FIN_THICKNESS/2))
+    if not len(eligible): eligible=np.flatnonzero(~np.any(m["fin_idx"]>=0,axis=0))
+    if not len(eligible): raise ValueError("No probe interpolation support")
+    probe_x=float(np.clip(.01,x[eligible[0]],x[eligible[-1]]))
+    # Coarse grids may not bracket the requested coordinate; report actual x.
+    w=np.zeros(len(x))
+    if len(eligible)==1: w[eligible[0]]=1.
+    else:
+        j=int(np.clip(np.searchsorted(x[eligible],probe_x),1,len(eligible)-1))
+        l,r=eligible[j-1],eligible[j]
+        w[r]=(probe_x-x[l])/(x[r]-x[l]);w[l]=1-w[r]
     profile=np.interp(z,[.01,.06],start[1:])
     T0=np.empty(n);T0[:np_]=np.repeat(profile,len(x))
     for j,l in zip(*np.where(m["fin_idx"]>=0)): T0[m["fin_idx"][j,l]]=profile[j]
@@ -195,8 +208,8 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     Y=sol.sol(out);T=np.column_stack([decode(v) for v in Y[:n].T]).T
     if not np.isfinite(Y).all() or not np.isfinite(T).all(): raise RuntimeError("Nonfinite receiver solution")
     pcm=T[:,:np_].reshape(-1,len(z),len(x))
-    # Interpolate z at reported heights. Nearest x column represents unknown probe position.
-    low=np.array([np.interp(.01,z,v[:,col]) for v in pcm]);high=np.array([np.interp(.06,z,v[:,col]) for v in pcm])
+    probe=pcm@w
+    low=np.array([np.interp(.01,z,v) for v in probe]);high=np.array([np.interp(.06,z,v) for v in probe])
     stored=Y[:n].sum(axis=0)-E0.sum();saltgain=Y[:np_].sum(axis=0)-E0[:np_].sum()
     residual=Y[n+1]-Y[n+2:n+5].sum(axis=0)-stored
     hit=bool(len(sol.t_events[0]))
@@ -211,7 +224,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     return {"inputs":asdict(u),"summary":{"duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
         "nodes":int(n),"pcm_nodes":int(np_),"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
         "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
-        "probe_x_m":float(x[col]),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
+        "probe_x_m":probe_x,"probe_target_x_m":.01,"accepted_solver_steps":int(len(sol.t)-1),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
         "max_abs_energy_residual_J":float(np.max(abs(residual))),"pcm_stored_kJ":float(saltgain[-1]/1000),
         "peak_temperature_C":float(T.max())},"series":series,
         "mesh":{"x_edges_m":m["xe"].tolist(),"z_edges_m":m["ze"].tolist(),"final_pcm_C":pcm[-1].tolist(),
@@ -231,12 +244,39 @@ def experiment(name,u=ReceiverInputs()):
         metrics=metrics,matched=rows,validated=False)
     return result
 
+FIELDS=("absorber_C","lower_pcm_C","upper_pcm_C")
+
+def compare_resolution(cases):
+    """Compare only the common time support (and disclose differing probe x)."""
+    if not cases: raise ValueError("No resolution cases")
+    end=min(c["summary"]["duration_s"] for c in cases)
+    grid=np.unique(np.r_[np.arange(0,end,60.),end])
+    ref=min(cases,key=lambda c:(c["inputs"]["mesh_mm"],c["inputs"]["max_step_s"]))
+    def sample(c,field): return np.interp(grid,c["series"]["time_s"],c["series"][field])
+    rows=[]
+    for c in cases:
+        s=c["summary"]
+        row={"mesh_mm":c["inputs"]["mesh_mm"],"max_step_s":c["inputs"]["max_step_s"],**s,
+             "common_duration_s":float(end),"reference_mesh_mm":ref["inputs"]["mesh_mm"],
+             "reference_max_step_s":ref["inputs"]["max_step_s"],
+             "same_probe_x":bool(abs(s["probe_x_m"]-ref["summary"]["probe_x_m"])<1e-10)}
+        for field in FIELDS:
+            values=sample(c,field);delta=values-sample(ref,field)
+            row[field+"_common_final"]=float(values[-1])
+            row[field+"_common_max_abs_difference"]=float(np.max(abs(delta)))
+            row[field+"_common_rmse_difference"]=float(np.sqrt(np.mean(delta**2)))
+        row["pcm_stored_common_kJ"]=float(sample(c,"pcm_enthalpy_gain_J")[-1]/1000)
+        rows.append(row)
+    return rows
+
+def resolution_cases(u,base=None):
+    return [base if base is not None and (mm,step)==(u.mesh_mm,u.max_step_s) else
+        experiment("potatoes",replace(u,mesh_mm=mm,max_step_s=step))
+        for mm,step in ((10.,30.),(5.,30.),(2.5,30.),(5.,15.))]
+
 def benchmark():
-    cases={name:experiment(name) for name in CHARGE}
-    convergence=[]
-    for mm,step in ((10.,30.),(5.,30.),(2.5,30.),(5.,15.)):
-        result=cases["potatoes"] if (mm,step)==(5.,30.) else experiment("potatoes",ReceiverInputs(mesh_mm=mm,max_step_s=step))
-        s=result["series"]
-        convergence.append({"mesh_mm":mm,"max_step_s":step,**result["summary"],"final_lower_C":s["lower_pcm_C"][-1],"final_upper_C":s["upper_pcm_C"][-1]})
+    u=ReceiverInputs()
+    cases={name:experiment(name,u) for name in CHARGE}
+    convergence=compare_resolution(resolution_cases(u,cases["potatoes"]))
     return {"cases":cases,"convergence":convergence,"validated":False,
-        "limitations":"Uncalibrated reduced x-z model; nominal cylinder, assumed fin clearance, lateral probes and boundary losses. Chord-integrated y dimension, no melt convection, no food or discharge prediction. Temperature-limited runs may end early. Compare convergence only at common duration."}
+        "limitations":"Uncalibrated reduced x-z model; nominal cylinder, assumed fin clearance, lateral probes and boundary losses. Chord-integrated y dimension, no melt convection, no food or discharge prediction. Resolution differences evaluated over common support, not proof of convergence. Probe interpolation is clamped if coarse cells do not bracket target."}

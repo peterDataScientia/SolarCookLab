@@ -11,7 +11,7 @@ permissions:
 jobs:
   cad:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout event revision with matching Git object format
         shell: bash
@@ -80,6 +80,8 @@ jobs:
         run: python benchmarks/external_reference_case.py
       - name: Run finned receiver charging benchmark
         run: python benchmarks/finned_receiver_case.py
+      - name: Run receiver inverse assessment
+        run: python benchmarks/receiver_assessment_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

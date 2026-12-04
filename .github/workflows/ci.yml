@@ -82,6 +82,8 @@ jobs:
         run: python benchmarks/finned_receiver_case.py
       - name: Run receiver inverse assessment
         run: python benchmarks/receiver_assessment_case.py
+      - name: Run receiver mechanism sensitivity
+        run: python benchmarks/receiver_sensitivity_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

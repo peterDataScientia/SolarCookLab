@@ -298,3 +298,20 @@ def finned_receiver_field(case):
         ax.set_aspect("equal")
         ax.set_title("Final x–z field (fin strips overlaid)",fontsize=10)
         return fig
+
+
+def receiver_sensitivity_plot(report,name):
+    import numpy as np
+    with style_context():
+        fig=_figure((165,115));ax=fig.subplots()
+        for scenario,color,style in (("baseline","#233C52","-"),("liquid_2x","#16806C","-"),("liquid_5x","#D18420","-"),("liquid_10x","#B43D32","-"),("optical_minus20","#7897A6","--"),("optical_plus20","#7852A0","--"),("early_weighted","#94784A",":"),("late_weighted","#1463A3",":")):
+            c=report["cases"].get(name+"__"+scenario)
+            if c:
+                s=c["series"]
+                ax.plot(np.array(s["time_s"])/60,s["upper_pcm_C"],color=color,ls=style,lw=1.8,label=scenario.replace("_"," "))
+        obs=report["cases"][name+"__baseline"]["observations"]
+        ax.scatter([r["time_s"]/60 for r in obs],[r["upper_pcm_C"] for r in obs],facecolors="white",edgecolors="#222222",s=26,label="Measured",zorder=5)
+        ax.axhline(220,color="#888888",ls="--",lw=.8)
+        style_axes(ax,xlabel="Charging time [min]",ylabel="Upper PCM temperature [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.22),ncol=3)
+        return fig

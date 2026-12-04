@@ -136,6 +136,24 @@ def render_validation(show_figure):
                 show_figure("receiver_fit_"+name,finned_receiver_plot(c))
             st.dataframe(rows,hide_index=True)
             st.download_button("Download receiver assessment",json.dumps(fit,indent=2,allow_nan=False),"SolarCookLab-receiver-assessment.json","application/json")
+    with st.expander("Receiver liquid-transfer and optical sensitivity"):
+        st.caption("Frozen v0.8.1 parameters; hypothetical melt-gated transport and optical scenarios, not CFD or measured tracking.")
+        scenario_exp=st.selectbox("Sensitivity experiment",["potatoes","rice"],key="receiver_sens_exp")
+        if st.button("Run receiver mechanism sensitivity",key="receiver_sens_run"):
+            st.session_state.pop("receiver_sens",None)
+            try:
+                from .receiver_sensitivity import sensitivity
+                with st.spinner("Running fixed-parameter scenarios"):
+                    st.session_state["receiver_sens"]=(scenario_exp,sensitivity(names=(scenario_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        ss=st.session_state.get("receiver_sens")
+        if ss and ss[0]==scenario_exp:
+            report=ss[1]
+            from .figures import receiver_sensitivity_plot
+            st.caption(report["limitations"])
+            st.dataframe(report["rows"],hide_index=True)
+            show_figure("receiver_sensitivity_"+scenario_exp,receiver_sensitivity_plot(report,scenario_exp))
+            st.download_button("Download mechanism sensitivity",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-sensitivity.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

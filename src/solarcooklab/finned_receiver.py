@@ -32,6 +32,8 @@ class ReceiverInputs:
     pot_mass_kg: float=.3
     contact_m2K_W: float=0.
     absorber_contact_m2K_W: float=0.
+    liquid_vertical_multiplier: float=1.
+    optical_time_tilt: float=0.
     fins: bool=True
     limit_C: float=400.
     def __post_init__(self):
@@ -40,6 +42,8 @@ class ReceiverInputs:
         if not 2<=self.mesh_mm<=20 or not 1<=self.max_step_s<=120: raise ValueError("Mesh 2–20 mm; integration max step 1–120 s")
         if not .5<=self.fin_gap_mm<=10 or not .1<=self.pcm_mass_kg<=5: raise ValueError("Invalid fin clearance or PCM mass")
         if not 0<=self.optical_fraction<=1 or not 0<=self.absorber_emissivity<=1: raise ValueError("Invalid optical fractions")
+        if not 1<=self.liquid_vertical_multiplier<=10 or abs(self.optical_time_tilt)>.4:
+            raise ValueError("Liquid multiplier 1–10; optical time tilt −0.4 to 0.4")
         if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W,self.absorber_contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
         if self.absorber_thickness_mm<=0 or self.pot_mass_kg<=0 or not 250<=self.limit_C<=500 or type(self.fins) is not bool: raise ValueError("Invalid metal capacity or temperature limit")
 
@@ -91,7 +95,7 @@ def mesh(u):
     mass=np.r_[pcmvol.ravel()*u.pcm_mass_kg/pcmvol.sum(),metal[metal>0]*2700.,
         pi*.08**2*u.absorber_thickness_mm/1000*7900.,u.pot_mass_kg]
     cp=np.r_[np.zeros(pcm_idx.size),np.full(np.count_nonzero(metal),896.),500.,896.]
-    edges=[]
+    edges=[];vertical=[]
     def add(a,b,area,dist_a,dist_b,ka,kb,contact=0.):
         if area>1e-15:
             edges.append((int(a),int(b),float(area/(dist_a/ka+dist_b/kb+contact))))
@@ -115,7 +119,9 @@ def mesh(u):
         for l in range(nx):
             a,b=pcm_idx[j,l],pcm_idx[j+1,l];a0=metal[j,l]/dz[j];a1=metal[j+1,l]/dz[j+1]
             da,db=dz[j]/2,dz[j+1]/2
-            add(a,b,area[l]-max(a0,a1),da,db,k,k)
+            pcm_face=area[l]-max(a0,a1)
+            add(a,b,pcm_face,da,db,k,k)
+            if pcm_face>1e-15: vertical.append((int(a),int(b),float(pcm_face/(da/k+db/k))))
             if a0 and a1: add(fin_idx[j,l],fin_idx[j+1,l],min(a0,a1),da,db,al,al)
             if a1>a0: add(a,fin_idx[j+1,l],a1-a0,da,db,k,al,u.contact_m2K_W)
             if a0>a1: add(fin_idx[j,l],b,a0-a1,da,db,al,k,u.contact_m2K_W)
@@ -131,7 +137,35 @@ def mesh(u):
     side=np.zeros(n);side[:pcm_idx.size]=np.outer(dz,arcs).ravel()
     return dict(xe=xe,ze=ze,xc=xc,zc=zc,pcm_idx=pcm_idx,fin_idx=fin_idx,n=n,bottom=bottom,top=top,
         mass=mass,cp=cp,L=L,side=side,pcm_volume_m3=float(pcmvol.sum()),fin_volume_m3=float(metal.sum()),
-        fin_mass_kg=float(metal.sum()*2700),pcmvol=pcmvol,metal=metal)
+        fin_mass_kg=float(metal.sum()*2700),pcmvol=pcmvol,metal=metal,vertical=np.asarray(vertical,float).reshape(-1,3))
+
+def _liquid_gate(T):
+    """Smooth nominal melt-progress proxy and derivative; not measured phase fraction."""
+    x=np.clip((T-210.)/10.,0.,1.)
+    return x*x*(3-2*x),6*x*(1-x)/10.
+
+def _vertical_extra(lower,upper,g,multiplier):
+    """Conservative excess upward flux with analytic temperature derivatives.
+    Enhancement requires molten/melting material on BOTH sides and unstable
+    (lower hotter) stratification. No Rayleigh correlation or momentum solver.
+    """
+    fl,dl=_liquid_gate(lower);fu,du=_liquid_gate(upper)
+    delta=np.maximum(lower-upper,0.)
+    gate=delta**2/(1.+delta**2)
+    h=delta*gate
+    dh=gate+2*delta**2/(1.+delta**2)**2
+    c=g*(multiplier-1.)
+    return c*fl*fu*h,c*fu*(dl*h+fl*dh),c*fl*(du*h-fu*dh)
+
+def _optical_profile(t,q,u):
+    # Exact irradiance-weighted mean time for piecewise linear irradiance.
+    dt=np.diff(t);total=np.sum(dt*(q[:-1]+q[1:])/2)
+    moment=np.sum(dt*(t[:-1]*(q[:-1]+q[1:])/2+dt*(q[:-1]+2*q[1:])/6))
+    center=float(moment/total) if total>0 else float(t[-1]/2)
+    def fraction(sec): return u.optical_fraction*(1+u.optical_time_tilt*2*(sec-center)/t[-1])
+    if min(fraction(0),fraction(t[-1]))<0 or max(fraction(0),fraction(t[-1]))>1:
+        raise ValueError("Time-varying optical fraction leaves physical [0,1] range")
+    return fraction
 
 def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
     t=np.asarray(time_s,float);q=np.asarray(beam_W_m2,float);amb=np.asarray(ambient_C,float)
@@ -169,13 +203,19 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         T[np_:]=E[np_:]/(mass[np_:]*cp[np_:])
         return T
     E0=encode(T0);A=pi*.08**2
+    optical=_optical_profile(t,q,u)
+    va,vb,vg=m['vertical'].T;va=va.astype(int);vb=vb.astype(int)
+    enhance=u.liquid_vertical_multiplier>1.
     def rhs(sec,y):
         T=decode(y[:n]);ta=float(np.interp(sec,t,amb));I=float(np.interp(sec,t,q))*1.13
-        gain=I*u.optical_fraction
+        gain=I*optical(sec)
         Tb=T[m["bottom"]];Tt=T[m["top"]]
         bot=A*(u.bottom_h_W_m2K*(Tb-ta)+SIGMA*u.absorber_emissivity*((Tb+273.15)**4-(ta+273.15)**4))
         side=u.side_U_W_m2K*m["side"]*(T-ta);top=u.top_U_W_m2K*A*(Tt-ta)
         heat=m["L"]@T-side;heat[m["bottom"]]+=gain-bot;heat[m["top"]]-=top
+        if enhance:
+            extra,_,_=_vertical_extra(T[va],T[vb],vg,u.liquid_vertical_multiplier)
+            np.add.at(heat,va,-extra);np.add.at(heat,vb,extra)
         return np.r_[heat,I,gain,bot,side.sum(),top]
     def cutoff(sec,y): return u.limit_C-np.max(decode(y[:n]))
     cutoff.terminal=True;cutoff.direction=-1
@@ -195,7 +235,11 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         loss=side_coeff.copy()
         loss[m["bottom"]]+=bot_coeff
         loss[m["top"]]+=top_coeff
-        J=(L-diags(loss))@diags(inv)
+        JT=L-diags(loss)
+        if enhance:
+            _,da,db=_vertical_extra(T[va],T[vb],vg,u.liquid_vertical_multiplier)
+            JT=JT+coo_matrix((np.r_[-da,-db,da,db],(np.r_[va,va,vb,vb],np.r_[va,vb,va,vb])),shape=(n,n)).tocsr()
+        J=JT@diags(inv)
         ledger=np.zeros((5,n))
         ledger[2,m["bottom"]]=bot_coeff*inv[m["bottom"]]
         ledger[3]=side_coeff*inv
@@ -219,6 +263,10 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         pcm_mean_C=(pcm.reshape(len(out),-1)@mass[:np_]/u.pcm_mass_kg).tolist(),
         pcm_enthalpy_gain_J=saltgain.tolist(),total_stored_J=stored.tolist(),incident_J=Y[n].tolist(),absorbed_J=Y[n+1].tolist(),
         bottom_loss_J=Y[n+2].tolist(),side_loss_J=Y[n+3].tolist(),top_loss_J=Y[n+4].tolist(),energy_residual_J=residual.tolist())
+    phase=np.clip((pcm.reshape(len(out),-1)-210.)/10.,0.,1.)
+    series["mean_melt_progress_proxy"]=(phase@mass[:np_]/u.pcm_mass_kg).tolist()
+    series["optical_fraction"]=[float(optical(sec)) for sec in out]
+    series["extra_upward_heat_transfer_W"]=[float(_vertical_extra(v[va],v[vb],vg,u.liquid_vertical_multiplier)[0].sum()) if enhance else 0. for v in T]
     last_fin=np.zeros((len(z),len(x)));mask=m["fin_idx"]>=0
     last_fin[mask]=T[-1,m["fin_idx"][mask]]
     return {"inputs":asdict(u),"summary":{"duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
@@ -226,7 +274,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs()):
         "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
         "probe_x_m":probe_x,"probe_target_x_m":.01,"accepted_solver_steps":int(len(sol.t)-1),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
         "max_abs_energy_residual_J":float(np.max(abs(residual))),"pcm_stored_kJ":float(saltgain[-1]/1000),
-        "peak_temperature_C":float(T.max())},"series":series,
+        "peak_temperature_C":float(T.max()),"final_melt_progress_proxy":series["mean_melt_progress_proxy"][-1],"peak_extra_upward_heat_transfer_W":max(series["extra_upward_heat_transfer_W"])},"series":series,
         "mesh":{"x_edges_m":m["xe"].tolist(),"z_edges_m":m["ze"].tolist(),"final_pcm_C":pcm[-1].tolist(),
                 "final_fin_C":last_fin.tolist(),"fin_mask":mask.tolist()}}
 

@@ -195,6 +195,6 @@ def ray_figure(design,sun):
         if points:
             x,y,z=zip(*points)
             fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="lines",line={"color":color,"width":3},name=name))
-    fig.update_layout(height=460,margin=dict(l=0,r=0,b=0,t=0),scene=dict(aspectmode="data",
+    fig.update_layout(template="none",paper_bgcolor="white",plot_bgcolor="white",font=dict(color="#243447",family="DejaVu Sans",size=14),height=540,margin=dict(l=0,r=0,b=35,t=0),scene=dict(bgcolor="white",aspectmode="data",camera=dict(eye=dict(x=1.05,y=-1.35,z=1.05),projection=dict(type="orthographic")),
                       xaxis_title="Local x (m)",yaxis_title="Rear y (m)",zaxis_title="Height above aperture (m)"))
     return fig

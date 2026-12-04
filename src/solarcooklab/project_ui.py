@@ -2,7 +2,8 @@
 import json
 from .project import template,load_project,dumps_project,run_project,profile_from_csv
 
-def render_project_workbench():
+def render_project_workbench(show_figure):
+    from .figures import temperatures
     import streamlit as st
     import pandas as pd
     st.subheader("Scientific project workspace")
@@ -52,7 +53,8 @@ def render_project_workbench():
                     st.write(stage["name"])
                     df=pd.DataFrame(stage["series"])
                     df["hours"]=(df.time_s+stage["start_s"])/3600
-                    st.line_chart(df.set_index("hours")[[k for k in df if k.endswith("_C")]])
+                    df["absolute_time_s"]=df.time_s+stage["start_s"]
+                    show_figure(f"project_stage_{stage['stage']:02d}",temperatures(df,time="absolute_time_s",hours=True))
                     st.write(stage["summary"]["final_temperature_C"])
                 st.download_button("Download project results JSON",json.dumps(result,indent=2,allow_nan=False),"SolarCookLab-project-results.json","application/json")
             if st.checkbox("Enable project JSON download",key="project_save"):

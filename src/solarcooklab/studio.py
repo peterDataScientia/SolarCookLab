@@ -17,7 +17,7 @@ COMPONENT_STYLE = {
 from .materials import MATERIAL_CHOICES, selected_records, component_estimates, DATABASE_VERSION
 
 CAMERAS = {
-    "Isometric": (1.65,-1.8,1.35),
+    "Isometric": (1.05,-1.35,1.05),
     "Front": (0,-2.6,0),
     "Rear": (0,2.6,0),
     "Right": (2.6,0,0),
@@ -59,7 +59,7 @@ def mesh_data(design: BoxDesign, section=False):
 
 def make_figure(meshes, visible, glass_opacity=0.25, *, camera="Isometric",
                 style="Light", edges=True, axes=False, grid=False,
-                exploded=False, design=None, dimensions=False, section=False):
+                exploded=False, design=None, dimensions=False, section=False, zoom=1.0):
     """Deterministic theme, actual CAD outlines and optional assembly separation."""
     import plotly.graph_objects as go
     if camera not in CAMERAS or style not in ("Light","Dark"):
@@ -86,7 +86,7 @@ def make_figure(meshes, visible, glass_opacity=0.25, *, camera="Isometric",
             for segment in mesh["edges"]:
                 points.extend([[v[k]+offset[k] for k in range(3)] for v in segment]+[[None,None,None]])
             xx,yy,zz=zip(*points)
-            fig.add_trace(go.Scatter3d(x=xx,y=yy,z=zz,mode="lines",line=dict(color=outline[name],width=2.5),
+            fig.add_trace(go.Scatter3d(x=xx,y=yy,z=zz,mode="lines",line=dict(color=outline[name],width=3.5),
                       name=label+" edges",legendgroup=name,showlegend=False,hoverinfo="skip"))
     for name,mesh in meshes.items():
         if name not in visible: continue
@@ -109,22 +109,23 @@ def make_figure(meshes, visible, glass_opacity=0.25, *, camera="Isometric",
                 line=dict(color=ink,width=2),showlegend=False,hoverinfo="skip"))
             mid=[(points[0][k]+points[-1][k])/2 for k in range(3)]
             fig.add_trace(go.Scatter3d(x=[mid[0]],y=[mid[1]],z=[mid[2]],mode="text",
-                 text=[label],textfont=dict(size=12,color=ink),showlegend=False,hoverinfo="skip"))
+                 text=[label],textfont=dict(size=15,color=ink),showlegend=False,hoverinfo="skip"))
         dim([(-l/2,-w/2-pad,z0),(l/2,-w/2-pad,z0)],f"{l:g} mm")
         dim([(l/2+pad,-w/2,z0),(l/2+pad,w/2,z0)],f"{w:g} mm")
         dim([(-l/2-pad,-w/2,z0),(-l/2-pad,-w/2,z1)],f"{h:g} mm")
-    x,y,z=CAMERAS[camera]
+    if not .7<=zoom<=1.6: raise ValueError("Invalid viewer zoom")
+    x,y,z=(v/zoom for v in CAMERAS[camera])
     axis=dict(visible=axes or grid,showgrid=grid,showbackground=False,zeroline=False,
               showticklabels=axes,ticks="outside" if axes else "",gridcolor=grid_color,
               color=ink,showspikes=False,showline=axes)
     def axis_config(name):
         return {**axis,"title":name+" (mm)" if axes else ""}
     fig.update_layout(template="none",paper_bgcolor=bg,plot_bgcolor=bg,font=dict(color=ink,family="Arial, sans-serif"),
-        height=650,margin=dict(l=6,r=6,t=10,b=58),
+        height=620,margin=dict(l=0,r=0,t=6,b=40),
         scene=dict(bgcolor=bg,aspectmode="data",xaxis=axis_config("X"),yaxis=axis_config("Y"),zaxis=axis_config("Z"),
                    camera=dict(eye=dict(x=x,y=y,z=z),up=dict(x=0,y=1 if camera=="Top" else 0,z=0 if camera=="Top" else 1),
                                projection=dict(type="orthographic"))),
-        uirevision=f"{camera}:{exploded}:{section}:{scale:g}",
+        uirevision=f"{camera}:{exploded}:{section}:{scale:g}:{zoom}",
         legend=dict(orientation="h",x=.5,xanchor="center",y=-.035,yanchor="top",font=dict(size=12,color=ink),
                     bgcolor=bg,groupclick="togglegroup"))
     return fig

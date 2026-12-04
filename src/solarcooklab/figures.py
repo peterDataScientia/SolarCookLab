@@ -1,0 +1,151 @@
+"""Publication figures using the released Figentra package; data unchanged."""
+from io import BytesIO
+from zipfile import ZipFile,ZIP_DEFLATED
+from math import radians,cos,sin
+from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle,Polygon
+from matplotlib.lines import Line2D
+from figentra import style_context,style_axes,legend_bold
+
+COLORS={"absorber_C":"#B43D32","water_C":"#1463A3","pot_C":"#7852A0","air_C":"#D18420",
+        "glass_C":"#138B86","outer_glass_C":"#547B94","insulation_C":"#79634D",
+        "ambient_C":"#53606C"}
+LABELS={"absorber_C":"Absorber","water_C":"Water","pot_C":"Pot","air_C":"Cavity air",
+        "glass_C":"Inner glazing","outer_glass_C":"Outer glazing","insulation_C":"Insulation","ambient_C":"Ambient"}
+
+
+def _figure(size=(130,100)):
+    return Figure(figsize=tuple(v/25.4 for v in size),facecolor="white",layout="constrained")
+
+
+def temperatures(frame, time="time_s", hours=False):
+    with style_context():
+        fig=_figure((180,125)); ax=fig.subplots()
+        for name in COLORS:
+            if name in frame:
+                ax.plot(frame[time]/(3600 if hours else 60),frame[name],color=COLORS[name],
+                        lw=2.1,ls="--" if name=="ambient_C" else "-",label=LABELS[name])
+        style_axes(ax,xlabel="Elapsed time [h]" if hours else "Elapsed time [min]",ylabel="Temperature [°C]")
+        legend_bold(ax,ncol=2,loc="upper left",bbox_to_anchor=(0,1.19))
+        return fig
+
+
+def radiation_bars(power):
+    with style_context():
+        fig=_figure((145,100)); ax=fig.subplots()
+        labels=["Direct","Diffuse","Reflected"]
+        vals=[power[k] for k in ("direct_aperture_W","diffuse_aperture_W","reflected_aperture_W")]
+        bars=ax.barh(labels,vals,color=["#D29429","#4295AD","#45816C"],height=.56)
+        ax.bar_label(bars,fmt="%.1f",padding=5,fontsize=11,fontweight="bold")
+        ax.set_xlim(0,max(max(vals)*1.20,1)); ax.invert_yaxis()
+        style_axes(ax,xlabel="Incident aperture power [W]",ylabel="")
+        return fig
+
+
+def gap_plot(frame, column, ylabel):
+    with style_context():
+        fig=_figure(); ax=fig.subplots()
+        ax.plot(frame["time_s"]/60,frame[column],color="#1463A3",lw=2)
+        style_axes(ax,xlabel="Elapsed time [min]",ylabel=ylabel)
+        return fig
+
+
+def optimization_map(frame, objective):
+    with style_context():
+        fig=_figure((165,110)); ax=fig.subplots()
+        energy=objective.endswith("_J")
+        values=frame["score"]/(1000 if energy else 1)
+        sc=ax.scatter(frame["rear_azimuth_deg"],frame["angle_deg"],c=values,cmap="viridis",s=26,edgecolors="none")
+        cb=fig.colorbar(sc,ax=ax,pad=.035)
+        cb.set_label("Aperture energy [kJ]" if energy else "Aperture power [W]",fontsize=12,fontweight="bold")
+        cb.ax.tick_params(labelsize=10)
+        style_axes(ax,xlabel="Rear azimuth [°]",ylabel="Reflector tilt [°]")
+        return fig
+
+
+def glazing_plot(rows):
+    with style_context():
+        fig=_figure((175,110)); ax=fig.subplots()
+        labels=[f"{r['air_gap_mm']:g} mm" if r["glazing_layers"]==2 else "Single" for r in rows]
+        # If any candidate does not boil, plot final temperature, not invented boiling times.
+        all_boil=all(r["boiling_reached"] for r in rows)
+        loaded=all(r["water_final_C"] is not None for r in rows)
+        values=[r["boiling_time_s"]/60 if all_boil else r["water_final_C"] if loaded else r["absorber_final_C"] for r in rows]
+        bars=ax.barh(labels,values,color=["#15816B" if r["within_gap_screening"] else "#A4AAB2" for r in rows])
+        ax.bar_label(bars,fmt="%.1f",padding=4,fontsize=10)
+        ax.set_xlim(0,max(max(values)*1.17,1)); ax.invert_yaxis()
+        style_axes(ax,xlabel="Time to threshold [min]" if all_boil else "Final water temperature [°C]" if loaded else "Final absorber temperature [°C]",ylabel="Glazing")
+        legend_bold(ax,handles=[Line2D([0],[0],color="#15816B",lw=6,label="Passes gap screening"),Line2D([0],[0],color="#A4AAB2",lw=6,label="Exploratory")],loc="upper left",bbox_to_anchor=(0,1.17),ncol=2)
+        return fig
+
+
+def engineering_sheet(d):
+    """Analytic orthographic mid-plane section and plan of current CAD primitives.
+
+    Actual dimensions and reflector cross section; no hardware not in geometry.
+    """
+    with style_context():
+        fig=_figure((245,170))
+        gs=fig.add_gridspec(2,2,height_ratios=[4,1.05],width_ratios=[1.25,1])
+        ax=fig.add_subplot(gs[0,0]); plan=fig.add_subplot(gs[0,1]); notes=fig.add_subplot(gs[1,:])
+        ink="#233749"; ins="#E1C69D"; glass="#81C9E0"; metal="#B2C2D3"; plate="#273A4A"
+        l,w,h,t=d.length,d.width,d.height,d.insulation
+        L,W,H=d.outer_dimensions_mm
+        top=h+d.glazing_height_mm
+        rad=radians(d.reflector_angle); hinge=w/2+t+d.reflector_thickness
+        def block(a,x,y,dx,dy,fill,hatch=None):
+            a.add_patch(Rectangle((x,y),dx,dy,facecolor=fill,edgecolor=ink,linewidth=.8,hatch=hatch))
+        # Y-Z section through x=0; actual floor, walls, absorber and panes.
+        block(ax,-W/2,-t,W,t,ins,"///")
+        block(ax,-W/2,0,t,h,ins,"///"); block(ax,w/2,0,t,h,ins,"///")
+        block(ax,-w/2,0,w,d.absorber,plate)
+        for j in range(d.glazing_layers):
+            block(ax,-W/2,h+j*(d.glass+d.glazing_gap_mm),W,d.glass,glass)
+        pts=[(hinge,top),(hinge+w*cos(rad),top+w*sin(rad)),
+             (hinge+w*cos(rad)-d.reflector_thickness*sin(rad),top+w*sin(rad)+d.reflector_thickness*cos(rad)),
+             (hinge-d.reflector_thickness*sin(rad),top+d.reflector_thickness*cos(rad))]
+        ax.add_patch(Polygon(pts,closed=True,facecolor=metal,edgecolor=ink,lw=1))
+        pad=.10*max(L,W,h)
+        def dim(a,start,end,label,vertical=False):
+            a.annotate("",xy=end,xytext=start,arrowprops=dict(arrowstyle="<->",color=ink,lw=.9,shrinkA=0,shrinkB=0))
+            x=(start[0]+end[0])/2; y=(start[1]+end[1])/2
+            a.text(x-(pad*.12 if vertical else 0),y+(0 if vertical else pad*.12),label,ha="right" if vertical else "center",va="center" if vertical else "bottom",rotation=90 if vertical else 0,fontsize=9,fontweight="bold",color=ink)
+        dim(ax,(-W/2,-t-pad),(W/2,-t-pad),f"{W:g} mm")
+        dim(ax,(-W/2-pad,-t),(-W/2-pad,top),f"{H:g} mm",True)
+        ax.text(0,h*.47,"COOKING\nCHAMBER",ha="center",va="center",color=ink,fontsize=11,fontweight="bold")
+        ax.annotate(f"Reflector {d.reflector_angle:g}°",xy=(hinge+.65*w*cos(rad),top+.65*w*sin(rad)),xytext=(0,top+.78*w),ha="center",fontsize=10,color=ink,arrowprops=dict(arrowstyle="-",color=ink))
+        ax.set_xlim(-W/2-2.3*pad,max(W/2,pts[1][0])+1.1*pad); ax.set_ylim(-t-1.8*pad,top+w+1.2*pad)
+        ax.set_title("A  |  MID-PLANE SECTION (Y–Z)",loc="left",fontsize=12,fontweight="bold",color=ink)
+        # Plan: outline of glazing and cavity projected beneath transparent panes.
+        block(plan,-L/2,-W/2,L,W,ins); block(plan,-l/2,-w/2,l,w,"#F3F8FA")
+        plan.add_patch(Rectangle((-L/2,-W/2),L,W,facecolor=glass,edgecolor=ink,alpha=.18))
+        plan.add_patch(Rectangle((-l/2,-w/2),l,w,fill=False,edgecolor=ink,linestyle="--",lw=.9))
+        if abs(w*cos(rad))>1e-6:
+            block(plan,-L/2,hinge,L,w*cos(rad),metal)
+        else:
+            plan.plot([-L/2,L/2],[hinge,hinge],color=ink,lw=1.2)
+        dim(plan,(-L/2,-W/2-pad),(L/2,-W/2-pad),f"{L:g} mm")
+        dim(plan,(-L/2-pad,-W/2),(-L/2-pad,W/2),f"{W:g} mm",True)
+        plan.text(0,0,f"Cavity\n{l:g} × {w:g} mm",ha="center",va="center",fontsize=11,color=ink,fontweight="bold")
+        plan.set_xlim(-L/2-2.2*pad,L/2+pad); plan.set_ylim(-W/2-1.8*pad,max(W/2,hinge+w*cos(rad))+pad)
+        plan.set_title("B  |  TOP PLAN (X–Y)",loc="left",fontsize=12,fontweight="bold",color=ink)
+        for a in (ax,plan):
+            a.set_aspect("equal"); a.axis("off")
+        notes.axis("off")
+        notes.text(.01,.95,"SOLARCOOKLAB  /  PARAMETRIC ENGINEERING SHEET",transform=notes.transAxes,fontsize=13,fontweight="bold",color=ink,va="top")
+        notes.text(.01,.54,f"Cavity: {l:g} × {w:g} × {h:g} mm   |   Insulation: {t:g} mm   |   Absorber: {d.absorber:g} mm",transform=notes.transAxes,fontsize=10,color=ink)
+        notes.text(.01,.23,f"Glazing: {d.glazing_layers} × {d.glass:g} mm"+(f"   |   Air gap: {d.glazing_gap_mm:g} mm" if d.glazing_layers==2 else "")+"   |   Reflector thickness: "+f"{d.reflector_thickness:g} mm",transform=notes.transAxes,fontsize=10,color=ink)
+        notes.text(.99,.04,"Concept CAD • dimensions in mm • not fabrication-ready",transform=notes.transAxes,ha="right",fontsize=8,color="#52687B")
+        return fig
+
+
+def figure_zip(figures):
+    """600 dpi PNG plus true PDF and SVG vector plots, using Figentra context."""
+    result=BytesIO()
+    with style_context(),ZipFile(result,"w",ZIP_DEFLATED) as z:
+        for name,fig in figures.items():
+            for fmt in ("png","pdf","svg"):
+                buf=BytesIO()
+                fig.savefig(buf,format=fmt,dpi=600,facecolor="white")
+                z.writestr(f"{name}.{fmt}",buf.getvalue())
+    return result.getvalue()

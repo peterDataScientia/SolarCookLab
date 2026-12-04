@@ -16,6 +16,13 @@ from solarcooklab.materials import selected_records, DATABASE_VERSION, MATERIALS
 from solarcooklab.radiation import site_conditions, optical_power
 from datetime import datetime, date, time, timezone, timedelta
 import json
+from solarcooklab.figures import temperatures, radiation_bars, gap_plot, optimization_map, glazing_plot, engineering_sheet, figure_zip
+
+# Per-run figures are collected for explicit publication export.
+publication_figures={}
+def show_figure(name, fig):
+    publication_figures[name]=fig
+    st.pyplot(fig,clear_figure=False,use_container_width=True)
 
 st.set_page_config(page_title="SolarCookLab | Design Studio", page_icon="☀️", layout="wide")
 
@@ -66,6 +73,7 @@ with options:
     visible = [name for name in MATERIAL_CHOICES
                if st.checkbox(name.title(), value=True, key=f"show_{name}")]
     opacity = st.slider("Glass opacity", 0.05, 1.0, 0.25, 0.05)
+    zoom=st.slider("Fit / zoom",.7,1.6,1.0,.05,key="cad_zoom")
     camera=st.selectbox("Camera",["Isometric","Front","Rear","Right","Left","Top"],key="cad_camera")
     mode=st.radio("Assembly view",["Assembled","Exploded","Section (X = 0)"],key="cad_mode")
     theme=st.selectbox("Viewer background",["Light","Dark"],key="cad_theme")
@@ -79,10 +87,13 @@ with view:
         meshes = cached_mesh(design, mode=="Section (X = 0)")
     fig=make_figure(meshes,visible,opacity,camera=camera,style=theme,edges=edges,
                     axes=axes,grid=grid,exploded=mode=="Exploded",design=design,
-                    dimensions=dims,section=mode=="Section (X = 0)")
+                    dimensions=dims,section=mode=="Section (X = 0)",zoom=zoom)
     st.plotly_chart(fig,use_container_width=True,theme=None,config={"displaylogo":False,
-         "toImageButtonOptions":{"format":"png","filename":"SolarCookLab-CAD","width":1800,"height":1400,"scale":2}})
+         "toImageButtonOptions":{"format":"png","filename":"SolarCookLab-CAD","width":1500,"height":1000,"scale":2}})
     st.caption("CAD viewer • camera toolbar saves a high-resolution PNG • section is an actual half-solid cutaway; exploded offsets are illustrative.")
+with st.expander("Dimensioned engineering sheet"):
+    if st.checkbox("Show engineering sheet",key="cad_sheet"):
+        show_figure("engineering_sheet",engineering_sheet(design))
 st.subheader("Thermophysical materials")
 st.caption(f"Reference database v{DATABASE_VERSION} • SI units • not a validated thermal model")
 selected = selected_records(materials)
@@ -142,7 +153,7 @@ try:
     sc[0].metric("Solar elevation", f"{sun.elevation_deg:.1f}°")
     sc[1].metric("Solar azimuth", f"{sun.azimuth_deg:.1f}°")
     sc[2].metric("Transmitted solar power", f"{power['transmitted_W']:.1f} W")
-    st.bar_chart({"Direct": [power["direct_aperture_W"]], "Diffuse": [power["diffuse_aperture_W"]], "Reflected": [power["reflected_aperture_W"]]}, horizontal=True)
+    show_figure("solar_radiation",radiation_bars(power))
     st.write(f"Reflector interception: {100*power['reflector_intercept_fraction']:.1f}% • Direct shading: {100*power['direct_shaded_fraction']:.1f}%")
     st.write(f"DNI: {sun.dni_W_m2:.1f} W/m² • DHI: {sun.dhi_W_m2:.1f} W/m² • Potential absorber power: {power['absorber_potential_W']:.1f} W (upper-bound allocation)")
     report = {"design":asdict(design),"materials":materials,"site":{"latitude":lat,"longitude":lon,"altitude_m":alt,"timestamp":timestamp.isoformat(),"irradiance_source":sky},"conditions":asdict(sun),"optical_power":power,"validated":False}
@@ -205,7 +216,7 @@ if result is not None and result[0]==thermal_signature:
     _,frame,metadata=result
     summary=metadata["summary"]
     chart=frame.assign(minutes=frame.time_s/60).set_index("minutes")
-    st.line_chart(chart[[c for c in chart if c.endswith("_C")]])
+    show_figure("temperature_profiles",temperatures(frame))
     st.dataframe(frame,hide_index=True,use_container_width=True)
     st.write("Final temperatures (°C):",summary["final_temperature_C"])
     if summary["boiling_reached"]:
@@ -215,8 +226,8 @@ if result is not None and result[0]==thermal_signature:
     if summary.get("gap_diagnostics"):
         gd=summary["gap_diagnostics"]
         st.write(f"Air gap: maximum sampled Nu = {gd['max_nusselt']:.3f}; maximum signed Ra = {gd['max_signed_rayleigh']:.0f}")
-        st.line_chart(chart[["gap_nusselt"]])
-        st.line_chart(chart[["gap_h_W_m2K"]])
+        show_figure("gap_nusselt",gap_plot(frame,"gap_nusselt","Nusselt number"))
+        show_figure("gap_convection",gap_plot(frame,"gap_h_W_m2K","Heat-transfer coefficient [W/m² K]"))
         for flag in gd["screening_flags"]:
             st.warning(flag)
     st.write(f"Maximum numerical energy residual: {summary['max_abs_energy_residual_J']:.3e} J")
@@ -279,10 +290,11 @@ if opt_result is not None and opt_result[0]==opt_signature:
                  delta=f"{(best['score']-base['score'])*factor:.2f} {unit}")
     st.caption(f"{optical['coarse_candidates']} coarse and {optical['refined_candidates']} refined candidates; baseline re-evaluated at refined resolution.")
     coarse=pd.DataFrame(optical["coarse_ranking"])
-    st.plotly_chart(__import__("plotly.express",fromlist=["scatter"]).scatter(coarse,x="rear_azimuth_deg",y="angle_deg",color="score",color_continuous_scale="Viridis",labels={"score":optical["objective"]}),use_container_width=True)
+    show_figure("reflector_optimization",optimization_map(coarse,optical["objective"]))
     st.dataframe(pd.DataFrame(optical["ranking"]),hide_index=True,use_container_width=True)
     st.write("Glazing objective:",glazing_comparison["objective"])
     st.write(f"Best tested glazing: {gb['glazing_layers']} pane(s), {gb['air_gap_mm']:g} mm gap")
+    show_figure("glazing_comparison",glazing_plot(glazing_comparison["ranking"]))
     st.dataframe(pd.DataFrame(glazing_comparison["ranking"]),hide_index=True,use_container_width=True)
     screened=glazing_comparison["best_within_gap_screening"]
     if not gb["within_gap_screening"]:
@@ -303,7 +315,7 @@ with st.expander("Interactive solar ray visualization"):
         from solarcooklab.optimization import ray_figure
         try:
             current_sun=site_conditions(lat,lon,alt,datetime.combine(day,clock,tzinfo=timezone(timedelta(hours=offset))),rear,dni,dhi)
-            st.plotly_chart(ray_figure(design,current_sun),use_container_width=True)
+            st.plotly_chart(ray_figure(design,current_sun),use_container_width=True,theme=None,config={"displaylogo":False,"toImageButtonOptions":{"format":"png","filename":"SolarCookLab-rays","width":1500,"height":1000,"scale":2}})
             st.caption("Sparse representative specular rays at selected time: green intersects aperture, red misses. This is not an internal cooker ray trace.")
         except (ValueError,RuntimeError) as exc:
             st.error(str(exc))
@@ -322,4 +334,9 @@ st.caption("The model omits the cooking vessel, hinges, seals and structural cla
 
 
 from solarcooklab.project_ui import render_project_workbench
-render_project_workbench()
+render_project_workbench(show_figure)
+
+st.subheader("Publication figures")
+st.caption("Figentra 0.1.2 • PNG 600 dpi • PDF and SVG vectors for scientific plots and engineering sheet. Interactive WebGL views use browser PNG export.")
+if st.checkbox("Enable publication figure ZIP",key="publication_export"):
+    st.download_button("Download publication figures",figure_zip(publication_figures),"SolarCookLab-figures.zip","application/zip")

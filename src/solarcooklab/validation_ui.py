@@ -329,6 +329,26 @@ def render_validation(show_figure):
                 st.dataframe(report[key],hide_index=True)
             show_figure("discharge_assessment_"+assessment_exp+assessment_mode,receiver_discharge_assessment_plot(report,assessment_exp,assessment_mode))
             st.download_button("Download discharge assessment",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-discharge-assessment.json","application/json")
+    with st.expander("Discharge parameter identifiability and cross-experiment assessment"):
+        st.caption("Finite-grid conditional calibration, local sensitivity SVD, and retrospective cross-experiment transfer. Defaults remain unchanged.")
+        if st.button("Run discharge parameter assessment",key="discharge_id_run"):
+            st.session_state.pop("discharge_id",None)
+            try:
+                from .receiver_discharge_identifiability import characterize
+                with st.spinner("Evaluating candidate parameters, sensitivity and no-refit transfer"):
+                    st.session_state["discharge_id"]=characterize()
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        report=st.session_state.get("discharge_id")
+        if report:
+            from .figures import discharge_calibration_plot,discharge_identifiability_plot
+            st.caption(report["limitations"])
+            st.json(report["selections"])
+            st.json(report["identifiability"])
+            st.dataframe(report["grid_rows"],hide_index=True)
+            st.dataframe(report["transfer_rows"],hide_index=True)
+            show_figure("discharge_calibration",discharge_calibration_plot(report))
+            show_figure("discharge_identifiability",discharge_identifiability_plot(report))
+            st.download_button("Download discharge parameter assessment",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-discharge-identifiability.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

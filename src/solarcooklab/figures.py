@@ -483,3 +483,36 @@ def receiver_discharge_assessment_plot(report,name,mode):
         style_axes(ax,xlabel="RMSE change versus nominal [°C]",ylabel="Discharge scenario")
         legend_bold(ax,loc="upper center",bbox_to_anchor=(.5,1.16),ncol=3)
         return fig
+
+
+def discharge_calibration_plot(report):
+    """Fine-mesh conditional cross-experiment comparison, no refitting."""
+    import numpy as np
+    rows=[r for r in report["transfer_rows"] if r["mesh_mm"]==2.5 and r["mode"]=="probe_initialized"]
+    if not rows:rows=[r for r in report["transfer_rows"] if r["mesh_mm"]==5. and r["mode"]=="probe_initialized"]
+    labels=list(dict.fromkeys(r["selection"] for r in rows))
+    with style_context():
+        fig=_figure((165,112));ax=fig.subplots();x=np.arange(len(labels))
+        for name,offset,color in (("potatoes",-.18,"#1463A3"),("rice",.18,"#B45309")):
+            lookup={r["selection"]:r["balanced_rmse_C"] if r["full_coverage"] else np.nan for r in rows if r["experiment"]==name}
+            ax.bar(x+offset,[lookup.get(k,np.nan) for k in labels],width=.36,label=name.title(),color=color)
+        ax.set_xticks(x,[k.replace("_"," ") for k in labels])
+        style_axes(ax,xlabel="Discharge parameter selection",ylabel="Channel-balanced RMSE [°C]")
+        legend_bold(ax,loc="upper center",bbox_to_anchor=(.5,1.13),ncol=2)
+        return fig
+
+
+def discharge_identifiability_plot(report):
+    """Range-scaled singular spectrum at nominal; 1% diagnostic threshold."""
+    import numpy as np
+    with style_context():
+        fig=_figure((155,105));ax=fig.subplots()
+        for name,color,marker in (("potatoes","#1463A3","o"),("rice","#B45309","s"),("joint","#64748B","^")):
+            if name in report["identifiability"]:
+                vals=report["identifiability"][name]["relative_singular_values"]
+                ax.plot(np.arange(1,len(vals)+1),vals,color=color,marker=marker,label=name.title())
+        ax.axhline(.01,ls="--",color="black",lw=.8,label="1% heuristic")
+        ax.set_yscale("log");ax.set_xticks([1,2,3])
+        style_axes(ax,xlabel="Singular direction",ylabel="Relative singular value")
+        legend_bold(ax,loc="upper center",bbox_to_anchor=(.5,1.16),ncol=2)
+        return fig

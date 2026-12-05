@@ -15,3 +15,5 @@ Shortlist verification: `python benchmarks/receiver_forward_case.py` evaluates b
 Discharge diagnostic: `python benchmarks/receiver_discharge_case.py` evaluates 20 probe-initialized/charge-restart scenarios, two source cooking protocols, two contact assumptions, baseline and candidate B, and load heat-transfer sensitivity. Exports full event and energy ledgers, temperature comparison, threshold times, summary CSV and figures in `results/receiver_discharge`.
 
 Discharge sensitivity: `python benchmarks/receiver_discharge_assessment_case.py` runs 44 baseline receiver scenarios and fine-mesh checks, exporting paired common-support RMSE, phase residuals, initialization differences, energy and figures under `results/receiver_discharge_assessment`.
+
+Discharge parameter assessment: `python benchmarks/receiver_discharge_identifiability_case.py` evaluates the 15-point grid, range-scaled local SVD, separate and joint grid selections, and 24 no-refit comparison rows across two meshes and two initialization modes. Exports JSON/CSV and figures under `results/receiver_discharge_identifiability`.

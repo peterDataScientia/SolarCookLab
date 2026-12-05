@@ -111,6 +111,11 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
         run: python benchmarks/receiver_discharge_assessment_case.py
+      - name: Run discharge parameter identifiability and transfer
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python benchmarks/receiver_discharge_identifiability_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

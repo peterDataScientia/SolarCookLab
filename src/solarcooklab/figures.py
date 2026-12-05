@@ -440,3 +440,29 @@ def receiver_forward_plot(report):
         style_axes(ax,xlabel="Shortlisted design",ylabel="Minimum PCM stored energy [kJ]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.13),ncol=2)
         return fig
+
+
+def receiver_discharge_plot(report,name):
+    """Measured load/PCM probes versus nominal baseline discharge modes."""
+    with style_context():
+        fig=_figure((175,150));axes=fig.subplots(2,1,sharex=True)
+        cases=[c for k,c in report["cases"].items() if k.startswith(name+"__baseline__baseline_contact__") and c["scenario"]=="nominal"]
+        for c in cases:
+            r=c["rows"];time=[v["time_s"]/60 for v in r]
+            color="#1463A3" if c["mode"]=="probe_initialized" else "#B45309"
+            label=c["mode"].replace("_"," ")
+            axes[0].plot(time,[v["load_C"] for v in r],color=color,label=label)
+            for field,ls in (("lower_pcm_C","-"),("upper_pcm_C","--")):
+                axes[1].plot(time,[v[field] for v in r],color=color,ls=ls,label=label+" "+field.split("_")[0])
+        if cases:
+            from .external_reference_data import COOK
+            a=COOK[name]
+            axes[0].scatter([v[0] for v in a],[v[3] for v in a],c="black",s=14,label="Measured")
+            for i,marker in ((1,"o"),(2,"x")):
+                axes[1].scatter([v[0] for v in a],[v[i] for v in a],c="black",marker=marker,s=14,label="Measured "+("lower" if i==1 else "upper"))
+        if name=="potatoes":
+            for ax in axes:ax.axvspan(11,17,color="#9CA3AF",alpha=.18)
+        style_axes(axes[0],ylabel="Load temperature [°C]")
+        style_axes(axes[1],xlabel="Discharge time [min]",ylabel="PCM probe temperature [°C]")
+        legend_bold(axes[0],loc="best");legend_bold(axes[1],loc="best",ncol=2,fontsize=7)
+        return fig

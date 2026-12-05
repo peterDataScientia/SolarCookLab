@@ -11,3 +11,5 @@ Fin geometry sensitivity: `python benchmarks/receiver_geometry_case.py` evaluate
 Robust design screen: `python benchmarks/receiver_design_case.py` runs 15 discrete candidates across both absorber profiles and both contact conditions. Reuses matching `results/receiver_geometry/report.json` cases if available; outputs scenario/candidate/refinement CSV, JSON and Figentra Pareto projection under `results/receiver_design`.
 
 Shortlist verification: `python benchmarks/receiver_forward_case.py` evaluates baseline and A/B/C in both boundary modes, two source profiles, two contact assumptions and two meshes; exports objective summaries, paired scenario comparisons, mesh differences, full trajectories and Figentra figure under `results/receiver_forward`.
+
+Discharge diagnostic: `python benchmarks/receiver_discharge_case.py` evaluates 20 probe-initialized/charge-restart scenarios, two source cooking protocols, two contact assumptions, baseline and candidate B, and load heat-transfer sensitivity. Exports full event and energy ledgers, temperature comparison, threshold times, summary CSV and figures in `results/receiver_discharge`.

@@ -96,6 +96,11 @@ jobs:
         run: python benchmarks/receiver_geometry_case.py
       - name: Run receiver robust multi-objective design screen
         run: python benchmarks/receiver_design_case.py
+      - name: Run receiver shortlist fine mesh and solar forward audit
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python benchmarks/receiver_forward_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

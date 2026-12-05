@@ -9,3 +9,5 @@ Spatial heat pathway audit: `python benchmarks/receiver_pathways_case.py` compar
 Fin geometry sensitivity: `python benchmarks/receiver_geometry_case.py` evaluates seven geometry scenarios crossed with two fixed contact assumptions and a prespecified mesh-refinement subset. JSON, CSV and Figentra plots are exported to `results/receiver_geometry`.
 
 Robust design screen: `python benchmarks/receiver_design_case.py` runs 15 discrete candidates across both absorber profiles and both contact conditions. Reuses matching `results/receiver_geometry/report.json` cases if available; outputs scenario/candidate/refinement CSV, JSON and Figentra Pareto projection under `results/receiver_design`.
+
+Shortlist verification: `python benchmarks/receiver_forward_case.py` evaluates baseline and A/B/C in both boundary modes, two source profiles, two contact assumptions and two meshes; exports objective summaries, paired scenario comparisons, mesh differences, full trajectories and Figentra figure under `results/receiver_forward`.

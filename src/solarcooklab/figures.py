@@ -423,3 +423,20 @@ def receiver_design_plot(report):
         style_axes(ax,xlabel="Worst final spatial temperature SD [°C]",ylabel="Minimum PCM storage [kJ]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
         return fig
+
+
+def receiver_forward_plot(report):
+    """Worst-case storage comparison between the two different forcing modes."""
+    import numpy as np
+    rows=[r for r in report["summary_rows"] if r["mesh_mm"]==2.5]
+    names=list(dict.fromkeys(r["design"] for r in rows))
+    with style_context():
+        fig=_figure((155,110));ax=fig.subplots()
+        x=np.arange(len(names))
+        for mode,offset,color,label in (("prescribed_absorber",-.17,"#64748B","Prescribed absorber"),("solar_forward",.17,"#1463A3","Solar forward")):
+            vals={r["design"]:r["worst_stored_kJ"] for r in rows if r["mode"]==mode}
+            ax.bar(x+offset,[vals[n] for n in names],width=.34,color=color,label=label)
+        ax.set_xticks(x,names)
+        style_axes(ax,xlabel="Shortlisted design",ylabel="Minimum PCM stored energy [kJ]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.13),ncol=2)
+        return fig

@@ -270,6 +270,25 @@ def render_validation(show_figure):
             st.dataframe([r for r in report["candidate_rows"] if r["pareto"]],hide_index=True)
             show_figure("receiver_design_pareto",receiver_design_plot(report))
             st.download_button("Download design screen",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-design.json","application/json")
+    with st.expander("Receiver shortlisted designs – forward solar verification"):
+        st.caption("Compare baseline and designs A/B/C on 5 and 2.5 mm meshes. Forward absorber is predicted; no refitting.")
+        forward_exp=st.selectbox("Reference profile",["potatoes","rice"],key="receiver_forward_exp")
+        if st.button("Run shortlist forward audit",key="receiver_forward_run"):
+            st.session_state.pop("receiver_forward",None)
+            try:
+                from .receiver_forward import audit
+                with st.spinner("Evaluating shortlisted geometries under both boundary modes"):
+                    st.session_state["receiver_forward"]=(forward_exp,audit(names=(forward_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        forward_result=st.session_state.get("receiver_forward")
+        if forward_result and forward_result[0]==forward_exp:
+            report=forward_result[1]
+            from .figures import receiver_forward_plot
+            st.caption(report["limitations"])
+            st.dataframe(report["summary_rows"],hide_index=True)
+            st.dataframe(report["mesh_rows"],hide_index=True)
+            show_figure("receiver_forward_storage",receiver_forward_plot(report))
+            st.download_button("Download forward verification",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-forward.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

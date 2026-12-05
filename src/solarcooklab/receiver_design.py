@@ -39,7 +39,8 @@ def _objectives(c,u):
             "fin_mass_kg":fin_mass,"pcm_volume_L":s["pcm_volume_m3"]*1000,
             "effective_pcm_density_kg_m3":s["effective_pcm_density_kg_m3"],
             "final_mean_C":float(mean),"final_min_C":float(T.min()),"final_max_C":float(T.max()),
-            "boundary_energy_kJ":c["series"]["boundary_heat_J"][-1]/1000,
+            "boundary_energy_kJ":c["series"]["boundary_heat_J"][-1]/1000 if "boundary_heat_J" in c["series"] else None,
+            "absorbed_solar_energy_kJ":c["series"]["absorbed_J"][-1]/1000 if "absorbed_J" in c["series"] else None,
             "energy_residual_J":s["max_abs_energy_residual_J"]}
 
 

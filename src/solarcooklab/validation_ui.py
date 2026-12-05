@@ -308,6 +308,27 @@ def render_validation(show_figure):
             st.dataframe(report["paired_rows"],hide_index=True)
             show_figure("receiver_discharge_"+cook_exp,receiver_discharge_plot(report,cook_exp))
             st.download_button("Download discharge diagnostic",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-discharge.json","application/json")
+    with st.expander("Receiver discharge sensitivity and phase residual assessment"):
+        st.caption("Frozen charging model; one-factor discharge scenarios, two initializations, common observed time points. No fitting.")
+        assessment_exp=st.selectbox("Assessment experiment",["potatoes","rice"],key="discharge_assessment_exp")
+        assessment_mode=st.selectbox("Plot initialization",["probe_initialized","charge_restart"],key="discharge_assessment_mode")
+        if st.button("Run discharge sensitivity assessment",key="discharge_assessment_run"):
+            st.session_state.pop("discharge_assessment",None)
+            try:
+                from .receiver_discharge_assessment import audit
+                with st.spinner("Evaluating discharge heat-transfer scenarios and mesh checks"):
+                    st.session_state["discharge_assessment"]=(assessment_exp,audit(names=(assessment_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        result=st.session_state.get("discharge_assessment")
+        if result and result[0]==assessment_exp:
+            report=result[1]
+            from .figures import receiver_discharge_assessment_plot
+            st.caption(report["limitations"])
+            for key in ("summary_rows","phase_rows","sensitivity_rows","initialization_rows","mesh_rows"):
+                st.write(key.replace("_"," ").title())
+                st.dataframe(report[key],hide_index=True)
+            show_figure("discharge_assessment_"+assessment_exp+assessment_mode,receiver_discharge_assessment_plot(report,assessment_exp,assessment_mode))
+            st.download_button("Download discharge assessment",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-discharge-assessment.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

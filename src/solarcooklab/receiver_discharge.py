@@ -64,7 +64,7 @@ def initial_from_charge(u,charge):
     T[m["bottom"]]=s["absorber_C"][-1];T[m["top"]]=s["pot_C"][-1]
     return T
 
-def simulate(u,initial,load,load_C,duration_s,*,events=(),ambient_C=30.,conductance_W_K=3.,load_loss_W_K=.5,bottom_U_W_m2K=2.,sample_s=30.):
+def simulate(u,initial,load,load_C,duration_s,*,events=(),ambient_C=30.,conductance_W_K=3.,load_loss_W_K=.5,bottom_U_W_m2K=2.,receiver_loss_scale=1.,sample_s=30.):
     """Events: (seconds, 'replace' or 'add', new Load, incoming Celsius).
     Add preserves existing load enthalpy; replace removes all old load enthalpy.
     Zero solar input; insulated bottom loss replaces exposed charging radiation.
@@ -73,7 +73,7 @@ def simulate(u,initial,load,load_C,duration_s,*,events=(),ambient_C=30.,conducta
     T=np.asarray(initial,float);events=tuple(events)
     if T.shape!=(n,) or not np.isfinite(T).all() or np.any(T>=u.limit_C) or np.any(T<-40):
         raise ValueError("Invalid initial receiver state")
-    if not all(isfinite(v) for v in (load_C,duration_s,ambient_C,conductance_W_K,load_loss_W_K,bottom_U_W_m2K,sample_s)) or not 0<duration_s<=86400 or not 0<sample_s<=duration_s or not -40<=ambient_C<=80 or not -40<=load_C<u.limit_C or (load.water_kg and load_C>load.boiling_C) or min(conductance_W_K,load_loss_W_K,bottom_U_W_m2K)<0:
+    if not all(isfinite(v) for v in (load_C,duration_s,ambient_C,conductance_W_K,load_loss_W_K,bottom_U_W_m2K,receiver_loss_scale,sample_s)) or not 0<duration_s<=86400 or not 0<sample_s<=duration_s or not -40<=ambient_C<=80 or not -40<=load_C<u.limit_C or (load.water_kg and load_C>load.boiling_C) or min(conductance_W_K,load_loss_W_K,bottom_U_W_m2K,receiver_loss_scale)<0:
         raise ValueError("Invalid discharge conditions")
     times=[0.,*[e[0] for e in events],duration_s]
     if not np.isfinite(times).all() or np.any(np.diff(times)<=0):raise ValueError("Events must be strictly inside the schedule")
@@ -81,7 +81,7 @@ def simulate(u,initial,load,load_C,duration_s,*,events=(),ambient_C=30.,conducta
     # Ledger: heat to load, bottom, side, top, load ambient, incoming, removed.
     y=np.r_[E,load.capacity_J_K*load_C,np.zeros(7)];orig=y.copy()
     bottom,top=m["bottom"],m["top"];A=pi*.08**2
-    loss=u.side_U_W_m2K*m["side"];loss[bottom]+=bottom_U_W_m2K*A;loss[top]+=u.top_U_W_m2K*A
+    loss=u.side_U_W_m2K*m["side"];loss[bottom]+=bottom_U_W_m2K*A;loss[top]+=u.top_U_W_m2K*A;loss*=receiver_loss_scale
     va,vb,vg=m["vertical"].T;va=va.astype(int);vb=vb.astype(int)
     ca,cb,*cr=m["conductive"].T;ca=ca.astype(int);cb=cb.astype(int)
     hk=salt_enthalpy_kJ_kg(np.array([110.,120.,210.,220.]))
@@ -98,7 +98,7 @@ def simulate(u,initial,load,load_C,duration_s,*,events=(),ambient_C=30.,conducta
             extra,*_=_conductivity_correction(t[ca],t[cb],*cr,u.liquid_conductivity_ratio)
             np.add.at(heat,ca,-extra);np.add.at(heat,cb,extra)
         ll=load_loss_W_K*(tl-ambient_C)
-        return np.r_[heat,q-ll,q,loss[bottom]*(t[bottom]-ambient_C),u.side_U_W_m2K*(m["side"]@(t-ambient_C)),loss[top]*(t[top]-ambient_C),ll,0.,0.]
+        return np.r_[heat,q-ll,q,loss[bottom]*(t[bottom]-ambient_C),receiver_loss_scale*u.side_U_W_m2K*(m["side"]@(t-ambient_C)),loss[top]*(t[top]-ambient_C),ll,0.,0.]
     def jac(sec,y):
         t=decode(y);inv=np.r_[1/(mass[:p]*cps[np.searchsorted(hk,y[:p]/(1000*mass[:p]),side="right")]),1/(mass[p:]*cp[p:])]
         il=0. if load.water_kg and y[n]>=load.capacity_J_K*load.boiling_C else 1/load.capacity_J_K
@@ -112,7 +112,7 @@ def simulate(u,initial,load,load_C,duration_s,*,events=(),ambient_C=30.,conducta
         v=np.zeros(n);v[top]=conductance_W_K
         J=bmat([[j@diags(inv),csr_matrix((v*il)[:,None])],[csr_matrix((v*inv)[None,:]),csr_matrix([[-(conductance_W_K+load_loss_W_K)*il]])]],format="csr")
         ledger=np.zeros((7,n+1));ledger[0,:n]=v*inv;ledger[0,n]=-conductance_W_K*il
-        ledger[1,bottom]=loss[bottom]*inv[bottom];ledger[2,:n]=u.side_U_W_m2K*m["side"]*inv
+        ledger[1,bottom]=loss[bottom]*inv[bottom];ledger[2,:n]=receiver_loss_scale*u.side_U_W_m2K*m["side"]*inv
         ledger[3,top]=loss[top]*inv[top];ledger[4,n]=load_loss_W_K*il
         return bmat([[J,csr_matrix((n+1,7))],[csr_matrix(ledger),csr_matrix((7,7))]],format="csc")
     def dry(sec,y):return load.capacity_J_K*load.boiling_C+load.water_kg*2257000-y[n] if load.water_kg else 1.
@@ -166,15 +166,19 @@ def protocol(name,ambient_C=30.):
     if name=="rice":return RICE,((1200.,"replace",RICE,30.4),),2400.,98.
     raise ValueError("Unknown cooking experiment")
 
-def evaluate(name,u,mode,scenario="nominal",charge=None):
+def evaluate(name,u,mode,scenario="nominal",charge=None,*,discharge_options=None):
     a=np.asarray(COOK[name]);load,events,duration,target=protocol(name)
     G,U=ASSUMPTIONS[scenario]
+    options=dict(conductance_W_K=G,load_loss_W_K=U,ambient_C=30.,bottom_U_W_m2K=2.,receiver_loss_scale=1.)
+    if discharge_options is not None:
+        if not set(discharge_options)<=set(options):raise ValueError("Unknown discharge option")
+        options.update(discharge_options)
     if mode=="probe_initialized":T=initial_from_probes(u,*a[0,1:3])
     elif mode=="charge_restart":
         charge=experiment(name,u) if charge is None else charge
         T=initial_from_charge(u,charge)
     else:raise ValueError("Unknown initialization mode")
-    r=simulate(u,T,load,a[0,3],duration,events=events,conductance_W_K=G,load_loss_W_K=U)
+    r=simulate(u,T,load,a[0,3],duration,events=events,**options)
     rows=r["rows"];matched=[]
     for t,low,high,temp in a:
         # Rice 20 min observation is post-replacement; potato 11 min is pre-addition.
@@ -197,7 +201,7 @@ def evaluate(name,u,mode,scenario="nominal",charge=None):
         metrics[field+"_matched_count"]=len(err)
     m=mesh(u);p=m["pcm_idx"].size
     r.update(name=name,mode=mode,scenario=scenario,inputs=asdict(u),matched=matched,thresholds=limits,metrics=metrics,
-        assumed_load_conductance_W_K=G,assumed_load_loss_W_K=U,
+        assumed_load_conductance_W_K=options["conductance_W_K"],assumed_load_loss_W_K=options["load_loss_W_K"],discharge_options=options,
         initial_receiver_energy_J=float(np.dot(T*m["mass"],m["cp"])+1000*np.dot(m["mass"][:p],salt_enthalpy_kJ_kg(T[:p]))))
     return r
 

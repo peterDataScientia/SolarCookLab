@@ -13,3 +13,5 @@ Robust design screen: `python benchmarks/receiver_design_case.py` runs 15 discre
 Shortlist verification: `python benchmarks/receiver_forward_case.py` evaluates baseline and A/B/C in both boundary modes, two source profiles, two contact assumptions and two meshes; exports objective summaries, paired scenario comparisons, mesh differences, full trajectories and Figentra figure under `results/receiver_forward`.
 
 Discharge diagnostic: `python benchmarks/receiver_discharge_case.py` evaluates 20 probe-initialized/charge-restart scenarios, two source cooking protocols, two contact assumptions, baseline and candidate B, and load heat-transfer sensitivity. Exports full event and energy ledgers, temperature comparison, threshold times, summary CSV and figures in `results/receiver_discharge`.
+
+Discharge sensitivity: `python benchmarks/receiver_discharge_assessment_case.py` runs 44 baseline receiver scenarios and fine-mesh checks, exporting paired common-support RMSE, phase residuals, initialization differences, energy and figures under `results/receiver_discharge_assessment`.

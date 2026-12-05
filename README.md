@@ -65,7 +65,7 @@ Folaranmi 2013 approximate thermal reconstruction and frozen-factor day-held-out
 
 Multi-condition model assessment: [methodology](docs/model_assessment.md).
 
-Separate concentrated finned PCM receiver: [methodology](docs/finned_receiver.md), including prescribed-boundary phase residuals, contact scenarios, numerical resolution, spatial heat-flow, fin geometry sensitivity and robust multi-objective design screen and solar forward shortlist verification (v0.8.9), and [thermal discharge and cooking diagnostic](docs/finned_receiver.md#thermal-discharge-and-cooking-diagnostic-v090) (v0.9.0).
+Separate concentrated finned PCM receiver: [methodology](docs/finned_receiver.md), including prescribed-boundary phase residuals, contact scenarios, numerical resolution, spatial heat-flow, fin geometry sensitivity and robust multi-objective design screen and solar forward shortlist verification (v0.8.9), and [thermal discharge and cooking diagnostic](docs/finned_receiver.md#thermal-discharge-and-cooking-diagnostic-v090) (v0.9.0), followed by [discharge model assessment](docs/finned_receiver.md#thermal-discharge-model-assessment-v091) (v0.9.1).
 
 ## Roadmap
 

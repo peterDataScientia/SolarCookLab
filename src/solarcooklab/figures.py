@@ -466,3 +466,20 @@ def receiver_discharge_plot(report,name):
         style_axes(axes[1],xlabel="Discharge time [min]",ylabel="PCM probe temperature [°C]")
         legend_bold(axes[0],loc="best");legend_bold(axes[1],loc="best",ncol=2,fontsize=7)
         return fig
+
+
+def receiver_discharge_assessment_plot(report,name,mode):
+    """Signed RMSE change for comparable one-factor scenarios, coarse screen."""
+    import numpy as np
+    rows=[r for r in report["sensitivity_rows"] if r["experiment"]==name and r["mode"]==mode and r["mesh_mm"]==5.]
+    labels=list(dict.fromkeys(r["scenario"] for r in rows))
+    with style_context():
+        fig=_figure((180,135));ax=fig.subplots();y=np.arange(len(labels))
+        for field,off,color in (("lower",-.24,"#1463A3"),("upper",0,"#B45309"),("load",.24,"#64748B")):
+            vals={r["scenario"]:r["delta_rmse_C"] if r["same_coverage"] and r.get("full_schedule_pair",True) else np.nan for r in rows if r["field"]==field}
+            ax.barh(y+off,[vals.get(k,np.nan) for k in labels],height=.22,color=color,label=field.title())
+        ax.set_yticks(y,[k.replace("_"," ") for k in labels]);ax.invert_yaxis()
+        ax.axvline(0,color="black",lw=.8)
+        style_axes(ax,xlabel="RMSE change versus nominal [°C]",ylabel="Discharge scenario")
+        legend_bold(ax,loc="upper center",bbox_to_anchor=(.5,1.16),ncol=3)
+        return fig

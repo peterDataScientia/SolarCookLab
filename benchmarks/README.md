@@ -7,3 +7,5 @@ Receiver phase and resolution audit: `python benchmarks/receiver_resolution_case
 Spatial heat pathway audit: `python benchmarks/receiver_pathways_case.py` compares signed control-volume heat flows, enthalpy closure and probe metrics on two meshes for baseline and the previously inspected contact scenario. Outputs JSON, CSV tables and Figentra figures in `results/receiver_pathways`.
 
 Fin geometry sensitivity: `python benchmarks/receiver_geometry_case.py` evaluates seven geometry scenarios crossed with two fixed contact assumptions and a prespecified mesh-refinement subset. JSON, CSV and Figentra plots are exported to `results/receiver_geometry`.
+
+Robust design screen: `python benchmarks/receiver_design_case.py` runs 15 discrete candidates across both absorber profiles and both contact conditions. Reuses matching `results/receiver_geometry/report.json` cases if available; outputs scenario/candidate/refinement CSV, JSON and Figentra Pareto projection under `results/receiver_design`.

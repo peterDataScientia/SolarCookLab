@@ -253,6 +253,23 @@ def render_validation(show_figure):
                 st.dataframe(report[key],hide_index=True)
             show_figure("receiver_geometry_"+geom_exp,receiver_geometry_plot(report,geom_exp))
             st.download_button("Download geometry audit",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-geometry.json","application/json")
+    with st.expander("Receiver robust multi-objective design screen"):
+        st.caption("15 discrete geometries; both absorber profiles and two contact assumptions. No fitting or scalar design weights.")
+        if st.button("Run robust Pareto screen",key="receiver_design_run"):
+            st.session_state.pop("receiver_design",None)
+            try:
+                from .receiver_design import screen
+                old=st.session_state.get("receiver_geom")
+                with st.spinner("Screening candidate geometries across four conditions"):
+                    st.session_state["receiver_design"]=screen(previous=old[1]["cases"] if old else None)
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        report=st.session_state.get("receiver_design")
+        if report:
+            from .figures import receiver_design_plot
+            st.caption(report["limitations"])
+            st.dataframe([r for r in report["candidate_rows"] if r["pareto"]],hide_index=True)
+            show_figure("receiver_design_pareto",receiver_design_plot(report))
+            st.download_button("Download design screen",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-design.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

@@ -407,3 +407,19 @@ def receiver_geometry_plot(report,name):
         style_axes(ax,xlabel="Geometry scenario",ylabel="Lower − upper gradient bias [°C]")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.13),ncol=2)
         return fig
+
+
+def receiver_design_plot(report):
+    """2D projection of the four-objective Pareto screen."""
+    with style_context():
+        fig=_figure((160,115));ax=fig.subplots()
+        for flag,color,label in ((False,"#9CA3AF","Dominated (4 objectives)"),(True,"#1463A3","Non-dominated (4 objectives)")):
+            rows=[r for r in report["candidate_rows"] if r["pareto"]==flag]
+            ax.scatter([r["worst_uniformity_sd_C"] for r in rows],[r["worst_stored_kJ"] for r in rows],
+                       s=[60+180*r["fin_mass_kg"] for r in rows],c=color,edgecolors="white",linewidths=.7,label=label)
+        b=next(r for r in report["candidate_rows"] if r["design"]=="baseline")
+        ax.scatter([b["worst_uniformity_sd_C"]],[b["worst_stored_kJ"]],s=150,facecolors="none",edgecolors="#B45309",
+                   linewidths=1.8,label="Baseline")
+        style_axes(ax,xlabel="Worst final spatial temperature SD [°C]",ylabel="Minimum PCM storage [kJ]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.15),ncol=2)
+        return fig

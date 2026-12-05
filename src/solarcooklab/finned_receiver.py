@@ -188,13 +188,17 @@ def _conductivity_correction(Ta,Tb,area,ra,rb,contact,g0,pa,pb,ratio):
     delta=Ta-Tb
     return (g-g0)*delta,ga*delta+g-g0,gb*delta-(g-g0)
 
-def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_boundary_C=None):
+def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_boundary_C=None,pathway_step_s=None):
     t=np.asarray(time_s,float);q=np.asarray(beam_W_m2,float);amb=np.asarray(ambient_C,float)
     if t.ndim!=1 or len(t)<2 or q.shape!=t.shape or amb.shape!=t.shape or not np.isfinite([t,q,amb]).all() or t[0]!=0 or np.any(np.diff(t)<=0) or t[-1]>86400 or np.any(q<0): raise ValueError("Invalid charging profile")
     if np.any((amb<-40)|(amb>80)): raise ValueError("Ambient outside model range")
     start=np.asarray(initial,float)
     if start.shape!=(3,) or not np.isfinite(start).all() or np.any(start>=u.limit_C) or np.any(start<-40): raise ValueError("Initial absorber/lower/upper temperatures required")
     forced=absorber_boundary_C is not None
+    if pathway_step_s is not None:
+        if not forced: raise ValueError("Pathway audit requires prescribed absorber boundary")
+        if not isfinite(pathway_step_s) or not 2 <= pathway_step_s <= 60:
+            raise ValueError("Pathway quadrature coarse step must be 2–60 s")
     if forced:
         bc=np.asarray(absorber_boundary_C,float)
         if bc.shape!=t.shape or not np.isfinite(bc).all() or np.any(bc>=u.limit_C) or np.any(bc<-40) or abs(bc[0]-start[0])>1e-8:
@@ -331,7 +335,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_bound
         # No solar-energy inference: boundary heat is calculated conductive input.
     last_fin=np.zeros((len(z),len(x)));mask=m["fin_idx"]>=0
     last_fin[mask]=T[-1,m["fin_idx"][mask]]
-    return {"inputs":asdict(u),"summary":{"boundary_mode":"prescribed_absorber" if forced else "solar_forward","duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
+    result = {"inputs":asdict(u),"summary":{"boundary_mode":"prescribed_absorber" if forced else "solar_forward","duration_s":end,"termination":"temperature_limit" if hit else "schedule_end",
         "nodes":int(n),"pcm_nodes":int(np_),"fin_nodes":int(mask.sum()),"pcm_volume_m3":m["pcm_volume_m3"],"fin_volume_m3":m["fin_volume_m3"],
         "fin_mass_kg":m["fin_mass_kg"],"effective_pcm_density_kg_m3":u.pcm_mass_kg/m["pcm_volume_m3"],
         "probe_x_m":probe_x,"probe_target_x_m":target_x,"accepted_solver_steps":int(len(sol.t)-1),"upper_probe_first_sample_at_220_s":float(out[crossed[0]]) if len(crossed) else None,
@@ -340,10 +344,16 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_bound
         "mesh":{"x_edges_m":m["xe"].tolist(),"z_edges_m":m["ze"].tolist(),"final_pcm_C":pcm[-1].tolist(),
                 "final_fin_C":last_fin.tolist(),"fin_mask":mask.tolist()}}
 
-def experiment(name,u=ReceiverInputs(),*,prescribed_absorber=False):
+    if pathway_step_s is not None:
+        from .receiver_pathways import account
+        result["pathways"] = account(m,u,sol,decode,end,t,amb,correction,
+            lambda T: _vertical_extra(T[va],T[vb],vg,u.liquid_vertical_multiplier),pathway_step_s)
+    return result
+
+def experiment(name,u=ReceiverInputs(),*,prescribed_absorber=False,pathway_step_s=None):
     a=np.asarray(CHARGE[name],float)
     result=solve(a[:,0]*60,np.zeros(len(a)) if prescribed_absorber else a[:,-1],a[:,4],a[0,1:4],u,
-        absorber_boundary_C=a[:,1] if prescribed_absorber else None)
+        absorber_boundary_C=a[:,1] if prescribed_absorber else None,pathway_step_s=pathway_step_s)
     s=result["series"];ts=np.asarray(s["time_s"]);metrics={}
     rows=[]
     for j,field in enumerate(("absorber_C","lower_pcm_C","upper_pcm_C"),1):

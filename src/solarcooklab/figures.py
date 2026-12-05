@@ -369,3 +369,23 @@ def receiver_phase_residual_plot(report, name):
         style_axes(ax, xlabel="Charging time [min]", ylabel="Predicted − measured [°C]")
         legend_bold(ax, loc="upper left", bbox_to_anchor=(0, 1.23), ncol=2)
         return fig
+
+
+def receiver_pathway_plot(report, name, mesh_mm=5.):
+    """Compare signed net energies across the model's control-volume pairs."""
+    import numpy as np
+    rows = [r for r in report["path_rows"] if r["experiment"] == name and r["mesh_mm"] == mesh_mm]
+    paths = list(dict.fromkeys((r["source"],r["destination"]) for r in rows))
+    with style_context():
+        fig = _figure((180,150))
+        ax = fig.subplots()
+        y = np.arange(len(paths))
+        for label, offset, color in (("baseline",-.18,"#1463A3"),("contact_scenario",.18,"#B45B37")):
+            vals = {(r["source"],r["destination"]):r["net_kJ"] for r in rows if r["scenario"] == label}
+            ax.barh(y+offset,[vals.get(p,0.) for p in paths],height=.34,color=color,label=label.replace("_"," ").title())
+        ax.set_yticks(y, [a.replace("_"," ")+" → "+b.replace("_"," ") for a,b in paths])
+        ax.invert_yaxis()
+        ax.axvline(0,color="#777777",lw=.8)
+        style_axes(ax,xlabel="Signed net energy [kJ]",ylabel="")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.1),ncol=2)
+        return fig

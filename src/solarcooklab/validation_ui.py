@@ -210,6 +210,26 @@ def render_validation(show_figure):
                 st.dataframe(report[key],hide_index=True)
             show_figure("receiver_audit_"+audit_exp,receiver_phase_residual_plot(report,audit_exp))
             st.download_button("Download receiver audit",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-audit.json","application/json")
+    with st.expander("Receiver spatial heat pathway audit"):
+        st.caption("Passive signed heat-flow ledger; no changes to the thermal equations or fitted parameters.")
+        path_exp=st.selectbox("Pathway experiment",["potatoes","rice"],key="receiver_path_exp")
+        if st.button("Run heat pathway audit",key="receiver_path_run"):
+            st.session_state.pop("receiver_path",None)
+            try:
+                from .receiver_pathways import audit
+                with st.spinner("Accounting for inter-region heat transfer"):
+                    st.session_state["receiver_path"]=(path_exp,audit(names=(path_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        path_result=st.session_state.get("receiver_path")
+        if path_result and path_result[0]==path_exp:
+            report=path_result[1]
+            from .figures import receiver_pathway_plot
+            st.caption(report["limitations"])
+            for key in ("rows","path_rows","group_rows"):
+                st.write(key.replace("_"," ").title())
+                st.dataframe(report[key],hide_index=True)
+            show_figure("receiver_path_"+path_exp,receiver_pathway_plot(report,path_exp))
+            st.download_button("Download pathway audit",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-pathways.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

@@ -88,6 +88,8 @@ jobs:
         run: python benchmarks/receiver_diagnostic_case.py
       - name: Run internal receiver identifiability
         run: python benchmarks/receiver_identifiability_case.py
+      - name: Run receiver phase and resolution audit
+        run: python benchmarks/receiver_resolution_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

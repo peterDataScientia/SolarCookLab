@@ -350,3 +350,22 @@ def receiver_identifiability_plot(report):
         style_axes(ax,xlabel="Singular mode",ylabel="Relative singular value")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.19),ncol=2)
         return fig
+
+
+def receiver_phase_residual_plot(report, name):
+    """Signed baseline and fine-mesh probe residuals on actual observation times."""
+    with style_context():
+        fig = _figure((165, 115))
+        ax = fig.subplots()
+        for field, color in (("lower_pcm_C", "#1463A3"), ("upper_pcm_C", "#B45B37")):
+            for scenario, style in (("baseline", "-"), ("fine_mesh", "--")):
+                rows = [r for r in report["residual_rows"] if r["experiment"] == name
+                        and r["field"] == field and r["scenario"] == scenario]
+                rows.sort(key=lambda r: r["time_s"])
+                ax.plot([r["time_s"]/60 for r in rows], [r["residual_C"] for r in rows],
+                        ls=style, marker="o", color=color, lw=1.6,
+                        label=field.split("_")[0].title()+" / "+scenario.replace("_", " "))
+        ax.axhline(0, color="#777777", lw=.8)
+        style_axes(ax, xlabel="Charging time [min]", ylabel="Predicted − measured [°C]")
+        legend_bold(ax, loc="upper left", bbox_to_anchor=(0, 1.23), ncol=2)
+        return fig

@@ -190,6 +190,26 @@ def render_validation(show_figure):
             st.dataframe(report["rows"],hide_index=True)
             show_figure("receiver_identifiability",receiver_identifiability_plot(report))
             st.download_button("Download identifiability report",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-identifiability.json","application/json")
+    with st.expander("Receiver phase residual and resolution audit"):
+        st.caption("Frozen parameters, measured absorber boundary; contact scenarios and independent mesh/max-step axes.")
+        audit_exp=st.selectbox("Audit experiment",["potatoes","rice"],key="receiver_audit_exp")
+        if st.button("Run phase and resolution audit",key="receiver_audit_run"):
+            st.session_state.pop("receiver_audit",None)
+            try:
+                from .receiver_resolution import audit
+                with st.spinner("Evaluating contact and numerical resolution scenarios"):
+                    st.session_state["receiver_audit"]=(audit_exp,audit(names=(audit_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        audit_result=st.session_state.get("receiver_audit")
+        if audit_result and audit_result[0]==audit_exp:
+            report=audit_result[1]
+            from .figures import receiver_phase_residual_plot
+            st.caption(report["limitations"])
+            for key in ("phase_rows","resolution_rows","contact_rows","contact_interactions"):
+                st.write(key.replace("_"," ").title())
+                st.dataframe(report[key],hide_index=True)
+            show_figure("receiver_audit_"+audit_exp,receiver_phase_residual_plot(report,audit_exp))
+            st.download_button("Download receiver audit",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-audit.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

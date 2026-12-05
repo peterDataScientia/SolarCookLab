@@ -1,3 +1,4 @@
+import json
 import numpy as np
 import pytest
 from dataclasses import replace
@@ -41,12 +42,14 @@ def test_full_charge_restart_and_mesh_guard():
     assert t[m["bottom"]]==c["series"]["absorber_C"][-1]
     with pytest.raises(ValueError):initial_from_charge(replace(u,mesh_mm=5.),c)
     r=evaluate("rice",u,"charge_restart",charge=c)
+    json.dumps(r,allow_nan=False)
     assert len(r["matched"])==21
     assert r["summary"]["max_abs_energy_residual_J"]<.01
     assert next(v for v in r["matched"] if v["time_min"]==20)["load_predicted_C"]==pytest.approx(30.4)
 
 def test_potato_protocol_comparison_cutoff():
     r=evaluate("potatoes",inputs(BASE,mesh_mm=10.),"probe_initialized")
+    json.dumps(r,allow_nan=False)
     assert len(r["matched"])==18
     assert sum(v["protocol_comparable"] for v in r["matched"])==12
     assert r["events"][0]["time_s"]==660

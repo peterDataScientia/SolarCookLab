@@ -183,7 +183,7 @@ def evaluate(name,u,mode,scenario="nominal",charge=None):
         v=same[0] if name=="potatoes" and t==11 else same[-1]
         matched.append(dict(time_min=float(t),batch=v["batch"],lower_measured_C=float(low),upper_measured_C=float(high),load_measured_C=float(temp),
             lower_predicted_C=v["lower_pcm_C"],upper_predicted_C=v["upper_pcm_C"],load_predicted_C=v["load_C"],
-            protocol_comparable=name!="potatoes" or t<=11,initial_observation=t==0,load_initial_condition=t==0 or (name=="rice" and t==20)))
+            protocol_comparable=bool(name!="potatoes" or t<=11),initial_observation=bool(t==0),load_initial_condition=bool(t==0 or (name=="rice" and t==20))))
     limits=[]
     for batch in (1,2):
         rr=[v for v in rows if v["batch"]==batch]

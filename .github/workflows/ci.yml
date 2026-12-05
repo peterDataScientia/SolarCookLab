@@ -92,6 +92,8 @@ jobs:
         run: python benchmarks/receiver_resolution_case.py
       - name: Run receiver spatial heat pathway audit
         run: python benchmarks/receiver_pathways_case.py
+      - name: Run receiver fin geometry sensitivity
+        run: python benchmarks/receiver_geometry_case.py
       - name: Build Python distributions
         run: python -m build
       - name: Upload test report

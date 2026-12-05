@@ -39,6 +39,8 @@ class ReceiverInputs:
     optical_time_tilt: float=0.
     fins: bool=True
     limit_C: float=400.
+    fin_thickness_mm: float=3.
+    fin_spacing_mm: float=20.
     def __post_init__(self):
         values=[v for k,v in asdict(self).items() if k!="fins"]
         if not all(isfinite(v) for v in values): raise ValueError("Nonfinite receiver input")
@@ -49,6 +51,18 @@ class ReceiverInputs:
         if not 1<=self.liquid_vertical_multiplier<=10 or abs(self.optical_time_tilt)>.4:
             raise ValueError("Liquid multiplier 1–10; optical time tilt −0.4 to 0.4")
         if not 2<=self.probe_x_mm<=18: raise ValueError("Probe x must be in nominal central gap (2–18 mm)")
+        if not 1<=self.fin_thickness_mm<=5 or not 14<=self.fin_spacing_mm<=24:
+            raise ValueError("Fin thickness 1–5 mm; centre spacing 14–24 mm")
+        if self.fins:
+            thickness=self.fin_thickness_mm/1000
+            spacing=self.fin_spacing_mm/1000
+            if not thickness/2 < self.probe_x_mm/1000 < spacing-thickness/2:
+                raise ValueError("Requested probe must lie inside central inter-fin PCM gap")
+            # Each rectangular fin must fit inside the circular cylinder over its full width.
+            for i,w in zip(range(-2,3),FIN_WIDTHS):
+                far=abs(i*spacing)+thickness/2
+                if far>=R or w>=2*sqrt(R*R-far*far):
+                    raise ValueError("Fin rectangle exceeds cylinder chord")
         if min(self.bottom_h_W_m2K,self.side_U_W_m2K,self.top_U_W_m2K,self.contact_m2K_W,self.absorber_contact_m2K_W,self.fin_contact_m2K_W)<0: raise ValueError("Negative loss or contact coefficient")
         if self.absorber_thickness_mm<=0 or self.pot_mass_kg<=0 or not 250<=self.limit_C<=500 or type(self.fins) is not bool: raise ValueError("Invalid metal capacity or temperature limit")
 
@@ -75,8 +89,11 @@ def mesh(u):
     Areas use the cylinder's integrated chord; unresolved y-end paths are lumped.
     """
     xbreak=[-R,R]
+    thickness=u.fin_thickness_mm/1000
+    spacing=u.fin_spacing_mm/1000
+    centers=tuple(i*spacing for i in range(-2,3))
     if u.fins:
-        xbreak+= [c+s*FIN_THICKNESS/2 for c in FIN_CENTERS for s in (-1,1)]
+        xbreak+= [c+s*thickness/2 for c in centers for s in (-1,1)]
     xe=_split(sorted(xbreak),u.mesh_mm/1000)
     zb=[0,HEIGHT] if not u.fins else [0,u.fin_gap_mm/1000,HEIGHT]
     ze=_split(zb,u.mesh_mm/1000)
@@ -86,8 +103,8 @@ def mesh(u):
     area=np.array([_primitive(b)-_primitive(a) for a,b in zip(xe[:-1],xe[1:])])
     fw=np.zeros(nx)
     if u.fins:
-        for c,w in zip(FIN_CENTERS,FIN_WIDTHS):
-            fw[np.abs(xc-c)<FIN_THICKNESS/2+1e-12]=w
+        for c,w in zip(centers,FIN_WIDTHS):
+            fw[np.abs(xc-c)<thickness/2+1e-12]=w
     ma=np.outer(dz,area)
     metal=np.outer(dz,fw*dx)*(zc[:,None]>=u.fin_gap_mm/1000) if u.fins else np.zeros_like(ma)
     pcmvol=ma-metal
@@ -216,7 +233,7 @@ def solve(time_s,beam_W_m2,ambient_C,initial,u=ReceiverInputs(),*,absorber_bound
     z=m["zc"];x=m["xc"]
     # Interpolate in x using pure-PCM columns in the central inter-fin gap.
     # Exclude mixed fin strips, whose PCM state represents unresolved chord ends.
-    eligible=np.flatnonzero((x>FIN_THICKNESS/2)&(x<.02-FIN_THICKNESS/2))
+    eligible=np.flatnonzero((x>u.fin_thickness_mm/2000)&(x<u.fin_spacing_mm/1000-u.fin_thickness_mm/2000))
     if not len(eligible): eligible=np.flatnonzero(~np.any(m["fin_idx"]>=0,axis=0))
     if not len(eligible): raise ValueError("No probe interpolation support")
     target_x=u.probe_x_mm/1000.

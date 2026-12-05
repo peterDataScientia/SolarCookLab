@@ -389,3 +389,21 @@ def receiver_pathway_plot(report, name, mesh_mm=5.):
         style_axes(ax,xlabel="Signed net energy [kJ]",ylabel="")
         legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.1),ncol=2)
         return fig
+
+
+def receiver_geometry_plot(report,name):
+    """Geometry effect on probe gradient bias under two fixed contact assumptions."""
+    import numpy as np
+    rows=[r for r in report["rows"] if r["experiment"]==name]
+    names=list(dict.fromkeys(r["geometry"] for r in rows))
+    with style_context():
+        fig=_figure((165,120));ax=fig.subplots()
+        x=np.arange(len(names))
+        for label,offset,color in (("baseline_contact",-.17,"#1463A3"),("alternative_contact",.17,"#B45B37")):
+            vals={r["geometry"]:r["gradient_bias_C"] for r in rows if r["contact"]==label}
+            ax.bar(x+offset,[vals[g] for g in names],width=.34,color=color,label=label.replace("_"," ").title())
+        ax.set_xticks(x,[g.replace("_"," ") for g in names],rotation=30,ha="right")
+        ax.axhline(0,color="#777777",lw=.8)
+        style_axes(ax,xlabel="Geometry scenario",ylabel="Lower − upper gradient bias [°C]")
+        legend_bold(ax,loc="upper left",bbox_to_anchor=(0,1.13),ncol=2)
+        return fig

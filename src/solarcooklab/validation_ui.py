@@ -100,10 +100,13 @@ def render_validation(show_figure):
         mm=st.selectbox("Target mesh size [mm]",[10.,5.,2.5],index=1,key="finned_mesh")
         optical=st.number_input("Effective optical fraction",0.,1.,.86*.9*.92,key="finned_opt")
         fins=st.checkbox("Include five aluminium fins",True,key="finned_on")
-        sig=(name,mm,optical,fins)
+        thick=st.number_input("Fin thickness [mm]",1.,5.,3.,key="finned_thick",disabled=not fins)
+        spacing=st.number_input("Fin centre spacing [mm]",14.,24.,20.,key="finned_spacing",disabled=not fins)
+        gap=st.number_input("Absorber clearance [mm]",.5,10.,2.,key="finned_gap",disabled=not fins)
+        sig=(name,mm,optical,fins,thick,spacing,gap)
         if st.button("Run finned receiver charging",key="finned_run"):
             st.session_state.pop("finned_result",None)
-            try: st.session_state["finned_result"]=(sig,experiment(name,ReceiverInputs(mesh_mm=mm,optical_fraction=optical,fins=fins)))
+            try: st.session_state["finned_result"]=(sig,experiment(name,ReceiverInputs(mesh_mm=mm,optical_fraction=optical,fins=fins,fin_thickness_mm=thick,fin_spacing_mm=spacing,fin_gap_mm=gap)))
             except (ValueError,RuntimeError) as exc: st.error(str(exc))
         saved=st.session_state.get("finned_result")
         if saved and saved[0]==sig:
@@ -230,6 +233,26 @@ def render_validation(show_figure):
                 st.dataframe(report[key],hide_index=True)
             show_figure("receiver_path_"+path_exp,receiver_pathway_plot(report,path_exp))
             st.download_button("Download pathway audit",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-pathways.json","application/json")
+    with st.expander("Receiver fin geometry sensitivity"):
+        st.caption("One-factor geometry variations crossed with two unchanged contact assumptions. Fixed PCM mass; not a design validation.")
+        geom_exp=st.selectbox("Geometry experiment",["potatoes","rice"],key="receiver_geom_exp")
+        if st.button("Run fin geometry audit",key="receiver_geom_run"):
+            st.session_state.pop("receiver_geom",None)
+            try:
+                from .receiver_geometry import audit
+                with st.spinner("Evaluating geometry and contact interactions"):
+                    st.session_state["receiver_geom"]=(geom_exp,audit(names=(geom_exp,)))
+            except (ValueError,RuntimeError) as exc: st.error(str(exc))
+        geom_result=st.session_state.get("receiver_geom")
+        if geom_result and geom_result[0]==geom_exp:
+            report=geom_result[1]
+            from .figures import receiver_geometry_plot
+            st.caption(report["limitations"])
+            for key in ("rows","interactions","refinement"):
+                st.write(key.replace("_"," ").title())
+                st.dataframe(report[key],hide_index=True)
+            show_figure("receiver_geometry_"+geom_exp,receiver_geometry_plot(report,geom_exp))
+            st.download_button("Download geometry audit",json.dumps(report,indent=2,allow_nan=False),"SolarCookLab-receiver-geometry.json","application/json")
     with st.expander("ASAE S580.1 cooking power screening"):
         st.caption("Upload sampled data (at most 600 s between samples). Use local solar time, beam-normal-plane insolation and water mass/actual intercept area. This is numerical screening, not certification.")
         st.code(",".join(SAMPLE_FIELDS))

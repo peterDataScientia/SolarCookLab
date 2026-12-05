@@ -5,3 +5,5 @@ Run `python benchmarks/reference_case.py` after installing `.[web]`. Generates C
 Receiver phase and resolution audit: `python benchmarks/receiver_resolution_case.py` runs both experiments with the frozen parameter center and prescribed absorber; exports signed probe/gradient errors, temperature-regime metrics, contact factorial and independent numerical resolution comparisons to `results/receiver_resolution`. Not independent validation.
 
 Spatial heat pathway audit: `python benchmarks/receiver_pathways_case.py` compares signed control-volume heat flows, enthalpy closure and probe metrics on two meshes for baseline and the previously inspected contact scenario. Outputs JSON, CSV tables and Figentra figures in `results/receiver_pathways`.
+
+Fin geometry sensitivity: `python benchmarks/receiver_geometry_case.py` evaluates seven geometry scenarios crossed with two fixed contact assumptions and a prespecified mesh-refinement subset. JSON, CSV and Figentra plots are exported to `results/receiver_geometry`.

@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'illustrations/fig01/render_fig01.py'
+      - 'illustrations/fig01/annotate_fig01.py'
       - '.github/workflows/render_fig01.yml'
 permissions:
   contents: write
@@ -31,14 +32,14 @@ jobs:
         run: blender -b --python-exit-code 1 --python illustrations/fig01/render_fig01.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Fig01-3D-v02
-          path: illustrations/fig01/output/*v02*
+          name: Fig01-3D-v03
+          path: illustrations/fig01/output/*v03*
       - name: Save outputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f illustrations/fig01/output/*v02*
+          git add -f illustrations/fig01/output/*v03*
           git diff --cached --quiet || git commit -m "Render Fig01 3D"
           git push origin HEAD:main

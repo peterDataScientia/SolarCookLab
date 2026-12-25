@@ -12,9 +12,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: main
+      - name: Checkout SHA-256 repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git config --local credential.helper '!f() { echo username=x-access-token; echo password="$GH_TOKEN"; }; f'
+          git fetch --depth=1 origin refs/heads/main
+          git checkout -B main FETCH_HEAD
+          git branch --set-upstream-to=origin/main main || true
       - name: Install Blender
         run: |
           sudo apt-get update
@@ -26,9 +33,11 @@ jobs:
           name: Fig01-3D
           path: illustrations/fig01/output/
       - name: Save outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f illustrations/fig01/output/
           git diff --cached --quiet || git commit -m "Render Fig01 3D"
-          git push
+          git push origin HEAD:main

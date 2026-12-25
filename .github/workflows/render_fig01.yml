@@ -24,20 +24,21 @@ jobs:
           git branch --set-upstream-to=origin/main main || true
       - name: Install Blender
         run: |
-          sudo apt-get update
-          sudo apt-get install -y blender
+          curl -fL --retry 3 https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          echo /tmp/blender-4.3.2-linux-x64 >> "$GITHUB_PATH"
       - name: Render
         run: blender -b --python-exit-code 1 --python illustrations/fig01/render_fig01.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Fig01-3D
-          path: illustrations/fig01/output/
+          name: Fig01-3D-v02
+          path: illustrations/fig01/output/*v02*
       - name: Save outputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f illustrations/fig01/output/
+          git add -f illustrations/fig01/output/*v02*
           git diff --cached --quiet || git commit -m "Render Fig01 3D"
           git push origin HEAD:main

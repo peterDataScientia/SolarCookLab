@@ -1,0 +1,23 @@
+name: Thermal Stage 02 NASA POWER
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'thermal/nasa_power.py'
+      - '.github/workflows/thermal-climate.yml'
+permissions:
+  contents: read
+jobs:
+  climate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract and audit hourly climate
+        run: python3 thermal/nasa_power.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: muce-hourly-climate
+          path: thermal/results/climate/

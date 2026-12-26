@@ -113,3 +113,9 @@ jobs:
         with:
           name: goyal-scientific-audit
           path: thermal/results/goyal_audit/
+      - name: Source discrepancy resolution
+        run: python thermal/goyal_resolution.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyal-classified-benchmark
+          path: thermal/results/goyal_resolution/

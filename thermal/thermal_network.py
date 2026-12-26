@@ -18,7 +18,7 @@ def rhs(T, G, Ta, Tsky, p):
     return [v/c for v,c in zip(q,C)],solar,sum(losses)
 def verify():
     # synthetic parameters solely for algebraic verification
-    p={'capacity_J_K':[1000,2000,6279,3810.4],'conductance_W_K':dict(ga=2,gw=1,aw=4,as=3,ws=1,ambient_glass=2,ambient_absorber=1,ambient_storage=.5),'glass_solar_area_m2':.01,'absorber_solar_area_m2':.1,'internal_radiation_area_emissivity_m2':.08,'sky_radiation_area_emissivity_m2':.1}
+    p={'capacity_J_K':[1000,2000,6279,3810.4],'conductance_W_K':{'ga':2,'gw':1,'aw':4,'as':3,'ws':1,'ambient_glass':2,'ambient_absorber':1,'ambient_storage':.5},'glass_solar_area_m2':.01,'absorber_solar_area_m2':.1,'internal_radiation_area_emissivity_m2':.08,'sky_radiation_area_emissivity_m2':.1}
     d,_,_=rhs([300]*4,0,300,300,p);assert max(map(abs,d))<1e-12
     d,Q,L=rhs([320,380,340,350],800,300,290,p)
     residual=sum(c*v for c,v in zip(p['capacity_J_K'],d))-(Q-L)

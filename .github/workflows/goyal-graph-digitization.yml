@@ -47,3 +47,30 @@ jobs:
         with:
           name: goyal-calibrated-heating
           path: thermal/results/goyal_calibrated/
+      - name: Cooling and storage calibration inventory
+        run: |
+          python - <<'PY'
+          import fitz, json, collections
+          from pathlib import Path
+          d=fitz.open('thermal/data/Goyal_2024.pdf')
+          out=Path('thermal/results/goyal_storage');out.mkdir(parents=True,exist_ok=True)
+          for i in [8,12,13]:
+              p=d[i]
+              print('PAGE',i+1)
+              words=[(round(x,2),round(y,2),round(X,2),round(Y,2),t) for x,y,X,Y,t,*_ in p.get_text('words')]
+              print('NUMERIC LABELS',json.dumps([w for w in words if w[-1].replace('.','',1).replace('-','',1).isdigit()]))
+              groups=collections.defaultdict(list)
+              for a in p.get_drawings():
+                  r=a['rect']
+                  if a['fill'] and 1<r.width<12 and 1<r.height<12:
+                      key=str((tuple(round(v,3) for v in a['fill']),len(a['items']),round(r.width,1),round(r.height,1)))
+                      groups[key].append([round((r.x0+r.x1)/2,3),round((r.y0+r.y1)/2,3)])
+              for k,v in groups.items():
+                  if len(v)>=3: print('MARKERS',k,json.dumps(v))
+              (out/f'page_{i+1}_markers.json').write_text(json.dumps(groups,indent=2))
+              (out/f'page_{i+1}_words.json').write_text(json.dumps(words))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyal-storage-calibration-inventory
+          path: thermal/results/goyal_storage/

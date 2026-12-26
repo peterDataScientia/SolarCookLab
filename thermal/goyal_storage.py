@@ -16,7 +16,7 @@ for s,c in [('without_sheet',(.929,.49,.192)),('with_sheet',(.647,.647,.647))]:
  pts=markers(8,c,12,197,434,320,470);assert len(pts)==6
  for k,(x,y) in enumerate(pts):add(9,s,10+.5*k,(368.795-y)/16.25,'percent','published relative error')
 for s,c,n in [('without_sheet',(1,0,0),3),('with_sheet',(0,.125,.376),4)]:
- pts=markers(12,c,n,182,447,135,250);assert len(pts)==13
+ pts=[(x,y) for x,y in markers(12,c,n,182,447,135,250) if min(abs(x-(182.991+k*(446.098-182.991)/12)) for k in range(13))<.15];assert len(pts)==13,(s,pts)
  for k,(x,y) in enumerate(pts):add(13,s,14+.5*k,320+(272.784-y)/5.64,'K','experimental empty pot per caption')
 for m,col,end in [(1,(1,.753,0),410),(2,(0,0,0),407),(3,(0,.69,.941),404),(4,(1,0,0),395),(5,(.439,.188,.627),389)]:
  a=[a for a in d[12].get_drawings() if a['fill'] and max(abs(i-j) for i,j in zip(a['fill'],col))<.004 and 90<a['rect'].x0<94 and a['rect'].width>150];assert len(a)==1

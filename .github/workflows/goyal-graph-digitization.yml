@@ -1,0 +1,43 @@
+name: Goyal Graph Digitization
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/goyal-graph-digitization.yml']
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+      - run: pip install PyMuPDF==1.26.7
+      - name: Extract vector geometry and axis text
+        run: |
+          python - <<'PY'
+          import fitz, json, hashlib, csv
+          from pathlib import Path
+          p=Path('thermal/data/Goyal_2024.pdf')
+          out=Path('thermal/results/goyal'); out.mkdir(parents=True,exist_ok=True)
+          d=fitz.open(p)
+          print('SHA256',hashlib.sha256(p.read_bytes()).hexdigest(),'PAGES',len(d))
+          assert len(d)==16
+          for i in [6,7,8,12,13]:
+              page=d[i]
+              paths=page.get_drawings()
+              (out/f'page_{i+1}_vectors.json').write_text(json.dumps(paths,default=lambda o:list(o) if hasattr(o,'__iter__') else str(o)))
+              (out/f'page_{i+1}_words.json').write_text(json.dumps(page.get_text('words')))
+              page.get_pixmap(matrix=fitz.Matrix(2,2)).save(out/f'page_{i+1}.png')
+              print('PAGE',i+1,'VECTOR_PATHS',len(paths))
+          (out/'audit.json').write_text(json.dumps({'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'stage':'raw vector extraction; axis calibration and series classification pending'},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyal-vector-inventory
+          path: thermal/results/goyal/

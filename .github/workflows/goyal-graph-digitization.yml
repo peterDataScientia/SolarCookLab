@@ -107,3 +107,9 @@ jobs:
           path: thermal/results/goyal_storage_final/
 
 # Re-run corrected cooling marker grid
+      - name: Scientific consistency audit
+        run: python thermal/goyal_audit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyal-scientific-audit
+          path: thermal/results/goyal_audit/

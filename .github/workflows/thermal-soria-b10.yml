@@ -1,0 +1,27 @@
+name: B10 Soria Experimental Benchmark Inputs
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/soria_b10.py
+      - .github/workflows/thermal-soria-b10.yml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - run: python -m pip install numpy scipy matplotlib PyMuPDF==1.26.7
+      - run: python thermal/soria_b10.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b10-soria-source
+          path: thermal/results/b10/

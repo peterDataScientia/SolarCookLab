@@ -1,0 +1,55 @@
+name: Figure 1 annotation v0.5
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/fig01-labels-v05.yml'
+permissions:
+  contents: write
+jobs:
+  annotate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256 repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+      - name: Align labels
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path('illustrations/fig01/output/Fig01_Annotated_v04.svg')
+          s = p.read_text()
+          def align(m):
+              tag = m.group()
+              left = 'text-anchor="start"' in tag
+              y = int(re.search(r' y="(\d+)"', tag)[1])+18
+              tag = re.sub(r' x="\d+"', ' x="710"' if left else ' x="3690"', tag)
+              tag = re.sub(r' y="\d+"', f' y="{y}"', tag)
+              tag = re.sub(r'text-anchor="\w+"', 'text-anchor="end"' if left else 'text-anchor="start"', tag)
+              return tag.replace('<text ', '<text dominant-baseline="middle" ')
+          out = re.sub(r'<text\b[^>]*>.*?</text>', align, s)
+          # Extend the canvas horizontally to accommodate long outward labels.
+          out = out.replace('width="4400" height="2400" viewBox="0 0 4400 2400"', 'width="5000" height="2400" viewBox="-300 0 5000 2400"')
+          out = out.replace('<rect width="4400" height="2400"', '<rect x="-300" width="5000" height="2400"')
+          assert re.findall(r'<image\b[^>]*>', s) == re.findall(r'<image\b[^>]*>', out)
+          assert out.count('<text ') == 7
+          p.with_name('Fig01_Annotated_v05.svg').write_text(out)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fig01-Annotated-v05
+          path: illustrations/fig01/output/Fig01_Annotated_v05.svg
+      - name: Save SVG
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add illustrations/fig01/output/Fig01_Annotated_v05.svg
+          git diff --cached --quiet || git commit -m "Save aligned Figure 1 v0.5"
+          git push origin HEAD:main

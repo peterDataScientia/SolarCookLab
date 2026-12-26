@@ -41,3 +41,9 @@ jobs:
         with:
           name: goyal-vector-inventory
           path: thermal/results/goyal/
+      - name: Calibrate heating series
+        run: python thermal/goyal_calibrate.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyal-calibrated-heating
+          path: thermal/results/goyal_calibrated/

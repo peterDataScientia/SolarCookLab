@@ -1,0 +1,68 @@
+name: Figure 1 glass v0.6
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/fig01-glass-v06.yml'
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+      - name: Render glazing revision
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('illustrations/fig01/render_fig01.py')
+          s=p.read_text().split('# Project physical anchor points')[0]
+          s=s.replace("(.99,.99,1),0,.015,True","(.72,.88,.98),0,.12,True")
+          s=s.replace('mix.inputs[0].default_value=.015','mix.inputs[0].default_value=.32')
+          old="cube('Glass cover',(0,0,2.22),(4.65,3.65,.045),glass,.01)"
+          new=old+"""
+          edge=mat('Glazing edge',(.22,.48,.62),.15,.24)
+          for x in (-2.31,2.31): cube('Glass edge',(x,0,2.22),(.035,3.65,.055),edge,.008)
+          for y in (-1.81,1.81): cube('Glass edge',(0,y,2.22),(4.65,.035,.055),edge,.008)
+          """
+          import textwrap
+          s=s.replace(old,old+'\n'+textwrap.dedent(new[len(old):]).strip())
+          s=s.replace('Fig01_3D_v03','Fig01_3D_v06')
+          Path('/tmp/render_v06.py').write_text(s)
+          PY
+          blender -b -t 4 --python-exit-code 1 --python /tmp/render_v06.py
+      - name: Preserve v0.5 annotation layout
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import base64,re
+          p=Path('illustrations/fig01/output')
+          s=(p/'Fig01_Annotated_v05.svg').read_text()
+          png=base64.b64encode((p/'Fig01_3D_v06.png').read_bytes()).decode()
+          s,n=re.subn(r'data:image/png;base64,[A-Za-z0-9+/=]+','data:image/png;base64,'+png,s,count=1)
+          assert n==1
+          (p/'Fig01_Annotated_v06.svg').write_text(s)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fig01-glass-v06
+          path: illustrations/fig01/output/*v06*
+      - name: Save outputs
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add illustrations/fig01/output/*v06*
+          git commit -m "Save glass cover revision v0.6"
+          git push origin HEAD:main

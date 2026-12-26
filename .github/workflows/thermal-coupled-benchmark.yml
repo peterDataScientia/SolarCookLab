@@ -1,0 +1,29 @@
+name: B07C Coupled Benchmark
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/coupled_benchmark.py
+      - .github/workflows/thermal-coupled-benchmark.yml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - run: python -m pip install numpy scipy matplotlib PyMuPDF==1.26.7
+      - run: python thermal/goyal_calibrate.py
+      - run: python thermal/goyal_weather.py
+      - run: python thermal/coupled_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b07c-coupled-benchmark
+          path: thermal/results/b07c/

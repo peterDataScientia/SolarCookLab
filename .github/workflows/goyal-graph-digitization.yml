@@ -105,3 +105,5 @@ jobs:
         with:
           name: goyal-storage-final
           path: thermal/results/goyal_storage_final/
+
+# Re-run corrected cooling marker grid

@@ -99,3 +99,9 @@ jobs:
         with:
           name: goyal-storage-axis-geometry
           path: thermal/results/goyal_storage/
+      - name: Final storage numerical extraction
+        run: python thermal/goyal_storage.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyal-storage-final
+          path: thermal/results/goyal_storage_final/

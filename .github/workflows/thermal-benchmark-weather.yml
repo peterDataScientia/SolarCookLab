@@ -1,0 +1,26 @@
+name: B07B Historical Benchmark Weather
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/goyal_weather.py
+      - .github/workflows/thermal-benchmark-weather.yml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - run: python thermal/goyal_weather.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b07b-benchmark-weather
+          path: thermal/results/b07b/

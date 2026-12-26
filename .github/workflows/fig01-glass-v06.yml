@@ -21,8 +21,11 @@ jobs:
           git checkout -B main FETCH_HEAD
       - name: Install Blender
         run: |
-          sudo apt-get update
-          sudo apt-get install -y blender
+          curl -fL --retry 3 https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          echo "/tmp/blender-4.3.2-linux-x64" >> "$GITHUB_PATH"
+      - name: Verify Blender version
+        run: blender --version
       - name: Render glazing revision
         run: |
           python - <<'PY'

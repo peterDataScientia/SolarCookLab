@@ -20,14 +20,14 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --depth=1 origin main
           git checkout -B main FETCH_HEAD
-      - name: Retrieve and verify original PDF
+      - name: Verify repository PDF
         run: |
           mkdir -p thermal/results/gd
-          for url in 'https://acs.figshare.com/doi/suppl/10.1021/acsomega.3c00314' 'https://pmc.ncbi.nlm.nih.gov/articles/PMC10233704/pdf/ao3c00314.pdf?download=1' 'https://europepmc.org/articles/PMC10233704?pdf=render' 'https://pmc.ncbi.nlm.nih.gov/articles/PMC10233704/pdf/ao3c00314.pdf' 'https://dspace.nm-aist.ac.tz/server/api/core/bitstreams/d0b223d5-12fa-4702-9bd0-4618ca831234/content' 'https://pubs.acs.org/doi/pdf/10.1021/acsomega.3c00314'; do
-            curl -fLsS --max-time 90 "$url" -o /tmp/kakoko.pdf || continue
-            if echo 'a756d3fcc07cf4ca91ba995b45818d0b9189d0669b6c56dc094690994ac9824a  /tmp/kakoko.pdf' | sha256sum -c -; then cp /tmp/kakoko.pdf thermal/results/gd/source.pdf; break; fi
-          done
-          test -f thermal/results/gd/source.pdf
+          p=$(find . -iname 'ao3c00314.pdf' -not -path './.git/*' -print -quit)
+          test -n "$p"
+          sha256sum "$p"
+          echo "a756d3fcc07cf4ca91ba995b45818d0b9189d0669b6c56dc094690994ac9824a  $p" | sha256sum -c -
+          cp "$p" thermal/results/gd/source.pdf
       - name: Extract vector curves and audit
         run: |
           python -m pip install PyMuPDF==1.26.7

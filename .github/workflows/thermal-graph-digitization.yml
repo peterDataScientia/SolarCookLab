@@ -1,0 +1,39 @@
+name: Thermal Graph Digitization
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['thermal/kakoko_vector.py', '.github/workflows/thermal-graph-digitization.yml']
+permissions:
+  contents: read
+jobs:
+  digitize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+      - name: Retrieve and verify original PDF
+        run: |
+          mkdir -p thermal/results/gd
+          for url in 'https://pmc.ncbi.nlm.nih.gov/articles/PMC10233704/pdf/ao3c00314.pdf' 'https://dspace.nm-aist.ac.tz/server/api/core/bitstreams/d0b223d5-12fa-4702-9bd0-4618ca831234/content' 'https://pubs.acs.org/doi/pdf/10.1021/acsomega.3c00314'; do
+            curl -fLsS --max-time 90 "$url" -o /tmp/kakoko.pdf || continue
+            if echo 'a756d3fcc07cf4ca91ba995b45818d0b9189d0669b6c56dc094690994ac9824a  /tmp/kakoko.pdf' | sha256sum -c -; then cp /tmp/kakoko.pdf thermal/results/gd/source.pdf; break; fi
+          done
+          test -f thermal/results/gd/source.pdf
+      - name: Extract vector curves and audit
+        run: |
+          python -m pip install PyMuPDF==1.26.7
+          python thermal/kakoko_vector.py thermal/results/gd/source.pdf thermal/results/gd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kakoko-vector-gd
+          path: thermal/results/gd/

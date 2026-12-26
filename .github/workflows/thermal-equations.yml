@@ -1,0 +1,25 @@
+name: B02 Thermal Equations
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/thermal_network.py
+      - .github/workflows/thermal-equations.yml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+      - run: python thermal/thermal_network.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b02-equation-verification
+          path: thermal/results/b02/

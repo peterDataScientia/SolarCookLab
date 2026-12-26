@@ -1,0 +1,9 @@
+sample,temp_min_C,temp_max_C,density_kg_m3,cp_J_kg_K,k_W_m_K,alpha_min_mm2_s,alpha_max_mm2_s,Cv_min_MJ_m3_K,Cv_max_MJ_m3_K,provenance,doi
+CS,20,20,2796,1074,2.58,0.86,0.86,3,3,reported_text,10.1021/acsomega.3c00314
+CS,40,75,2785,,2.56,0.775,0.825,3.12,3.28,reported_band_not_point,10.1021/acsomega.3c00314
+US,20,20,2635,1074,2.19,0.77,0.77,2.83,2.83,reported_text,10.1021/acsomega.3c00314
+US,40,75,2635,,2.19,0.71,0.745,2.94,3.1,reported_band_not_point,10.1021/acsomega.3c00314
+CG,20,20,2228,1070,1.69,0.7,0.7,2.4,2.4,reported_text,10.1021/acsomega.3c00314
+CG,40,75,2225,,1.65,0.645,0.675,2.48,2.62,reported_band_not_point,10.1021/acsomega.3c00314
+UG,20,20,2426,1070,1.91,0.73,0.73,2.6,2.6,reported_text,10.1021/acsomega.3c00314
+UG,40,75,2420,,1.95,0.67,0.705,2.7,2.84,reported_band_not_point,10.1021/acsomega.3c00314

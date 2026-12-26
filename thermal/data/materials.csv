@@ -1,0 +1,6 @@
+model,material,geology,density_kg_m3,cp_J_kg_K,k_W_m_K,source,status
+M00,None,None,,,,,CONTROL
+M01,Soapstone,Craton,,,,10.1021/acsomega.3c00314,PENDING_FULL_TEXT
+M02,Soapstone,Usagaran,,,,10.1021/acsomega.3c00314,PENDING_FULL_TEXT
+M03,Granite,Craton,,,,10.1021/acsomega.3c00314,PENDING_FULL_TEXT
+M04,Granite,Usagaran,,,,10.1021/acsomega.3c00314,PENDING_FULL_TEXT

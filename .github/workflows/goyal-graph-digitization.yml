@@ -86,13 +86,14 @@ jobs:
               rows=[]
               for a in d[i].get_drawings():
                   r=a['rect']
-                  if a['type']=='s' and (r.width>15 or r.height>15 or (r.width<.2 and 2<r.height<8) or (r.height<.2 and 2<r.width<8)):
+                  if a['type'] in ('s','fs','f') and (r.width>15 or r.height>15 or (r.width<.2 and 2<r.height<8) or (r.height<.2 and 2<r.width<8)):
                       row=[a['color'],round(r.x0,3),round(r.y0,3),round(r.x1,3),round(r.y1,3),len(a['items'])]
                       rows.append(row)
                       print('GEOMETRY',row)
                   elif a['fill'] and r.width>10 and r.height>10 and i==13:
                       print('BAR CANDIDATE',a['fill'],list(r),len(a['items']))
               (out/f'page_{i+1}_axis_geometry.json').write_text(json.dumps(rows))
+              assert rows, f'No geometry candidates on page {i+1}'
           PY
       - uses: actions/upload-artifact@v4
         with:

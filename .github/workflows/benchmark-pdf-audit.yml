@@ -1,0 +1,37 @@
+name: Benchmark PDF Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/benchmark-pdf-audit.yml']
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+      - run: python -m pip install PyMuPDF==1.26.7
+      - name: PDF inventory
+        run: |
+          python - <<'PY'
+          import fitz, hashlib
+          from pathlib import Path
+          found=set()
+          for p in Path('.').rglob('*.pdf'):
+              with fitz.open(p) as d:
+                  t=d[0].get_text().lower()
+                  print(p, len(d), hashlib.sha256(p.read_bytes()).hexdigest())
+                  for name in ['goyal','verma','soria-verdugo']:
+                      if name in t:
+                          found.add(name)
+                          print('FOUND',name)
+          print('BENCHMARKS',sorted(found))
+          assert len(found)==3
+          PY

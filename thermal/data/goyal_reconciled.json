@@ -1,0 +1,43 @@
+{
+  "source": "Goyal and Eswaramoorthy 2024 DOI 10.1016/j.solener.2023.112273",
+  "geometry": {
+    "inner_m": [
+      0.35,
+      0.35,
+      0.1
+    ],
+    "pot_diameter_m": 0.14,
+    "pot_height_m": 0.07,
+    "pot_basis": "Figure 3(d) dimension across pot; conflicts with radius wording on page 3; use figure-based interpretation",
+    "marble_m": [
+      0.21,
+      0.15,
+      0.05
+    ],
+    "marble_basis": "Figure 3(f) visually inspected",
+    "marble_mass_kg": 4.33,
+    "marble_density_reported": 2711,
+    "marble_density_mass_consistent": 2749.2063492063494,
+    "marble_cp": 880,
+    "marble_k": 2.94,
+    "absorber_base_m2": 0.1225,
+    "absorber_sidewalls_m2": 0.14,
+    "absorber_nominal_total_m2": 0.2625,
+    "absorber_thickness_m": 0.0004,
+    "absorber_basis": "Section 3.1.1 bottom and side walls; nominal rectangular geometry",
+    "glazing_nominal_m2": 0.1936,
+    "glazing_exposed_m2": null,
+    "sheet_nominal_m2": 0.25,
+    "sheet_thickness_m": 0.0004,
+    "sheet_location": "Below glazing resting on sidewalls; separate upper cover in arrangement II",
+    "sheet_contact_area_m2": null
+  },
+  "policy": {
+    "primary_marble": "Preserve figure dimensions and reported mass; use effective density for volumetric capacity, sensitivity to reported density",
+    "optics": "Do not multiply measured irradiance by 2 without resolving measurement basis",
+    "pot_mass_kg": null,
+    "ambient_original": null,
+    "validation": "conditional only",
+    "solver_integration": "pending"
+  }
+}

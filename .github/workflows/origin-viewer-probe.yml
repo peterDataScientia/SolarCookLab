@@ -139,22 +139,35 @@ jobs:
                   children = [w for w in grid.descendants() if w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
                   target = children[-1] if children else grid.wrapper_object()
                   print("GRID TARGET",target.class_name(),target.rectangle())
-                  target.click(coords=(15,15))
+                  target.click(coords=(45,100))
                   target.set_focus()
                   clipboard.EmptyClipboard()
                   from pywinauto.keyboard import send_keys
-                  target.type_keys("^a^c", pause=.2)
+                  target.type_keys("^a^c", pause=.3)
                   print("CLIPBOARD FORMATS",clipboard.GetClipboardFormats())
                   time.sleep(1)
                   data = clipboard.GetData()
                   if not isinstance(data,str) or "\t" not in data:
                       raise ValueError("No tabular clipboard text")
+                  (out/(name+".raw.txt")).write_text(data,encoding="utf-8")
+                  print("RAW PREVIEW",name,repr(data[:2000]))
                   rows = list(csv.reader(data.splitlines(), delimiter="\t"))
                   if sum(len(row)>1 for row in rows)<2:
                       raise ValueError("Insufficient tabular rows")
                   with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
                       csv.writer(fh).writerows(rows)
-                  print("EXTRACTED",name,len(rows))
+                  print("EXTRACTED",name,len(rows),"COLUMN COUNTS",[len(r) for r in rows[:20]])
+                  numeric = 0
+                  for row in rows:
+                      for cell in row:
+                          try:
+                              float(cell.strip())
+                              numeric += 1
+                          except ValueError:
+                              pass
+                  print("NUMERIC CELLS",name,numeric)
+                  if numeric < 4:
+                      raise ValueError("Too few numeric cells for candidate dataset")
               except Exception as exc:
                   print("EXTRACTION FAILED",name,repr(exc))
           if len(list(out.glob("*.csv"))) != 4:
@@ -170,4 +183,4 @@ jobs:
           path: |
             viewer-controls.txt
             viewer-window.png
-            extracted/*.csv
+            extracted/*

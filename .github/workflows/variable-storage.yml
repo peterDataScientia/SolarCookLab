@@ -1,0 +1,29 @@
+name: Variable storage integration
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'models/extended/variable_storage.py'
+      - 'models/extended/test_variable_storage.py'
+      - '.github/workflows/variable-storage.yml'
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin main
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.3.5 scipy==1.17.0
+      - run: python models/extended/test_variable_storage.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variable-storage-results
+          path: variable_storage_results.csv

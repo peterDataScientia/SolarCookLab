@@ -23,7 +23,24 @@ jobs:
         shell: pwsh
         run: |
           $dir = 'materials/origin-input'
-          if (!(Test-Path $dir)) { throw 'Input directory missing: upload Viewer ZIP and experimental dataset ZIP first' }
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $headers = @{'Accept'='application/json'}
+          $data = Invoke-RestMethod 'https://api.mendeley.com/datasets/gh8y7rbmy7/versions/1/files' -Headers $headers
+          $data | ConvertTo-Json -Depth 10 | Write-Host
+          $items = if ($data.files) { $data.files } else { $data }
+          foreach ($item in $items) {
+            $url = $item.content_details.download_url
+            if ($url -and $item.filename) {
+              Invoke-WebRequest $url -OutFile (Join-Path $dir $item.filename)
+            }
+          }
+          if (!(Get-ChildItem $dir -Filter 'OriginViewer*.zip')) {
+            $page = Invoke-WebRequest 'https://www.originlab.com/Viewer/'
+            $links = @($page.Links | Where-Object { $_.href -match 'OriginViewer.*\.zip' })
+            if (!$links) { throw 'Official viewer page has no direct ZIP link; manual installer upload required' }
+            $uri = [uri]::new([uri]'https://www.originlab.com/Viewer/', [string]$links[0].href)
+            Invoke-WebRequest $uri.AbsoluteUri -OutFile (Join-Path $dir 'OriginViewer.zip')
+          }
           Get-ChildItem $dir -Recurse | Format-Table Name,Length
           $zip = Get-ChildItem $dir -Filter 'OriginViewer*.zip' | Select-Object -First 1
           if (!$zip) { throw 'Viewer ZIP missing' }

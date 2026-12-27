@@ -19,6 +19,10 @@ jobs:
           git remote add origin "https://github.com/${{ github.repository }}.git"
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin main
           git checkout --detach FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pywinauto
       - name: Probe viewer and project inputs
         shell: pwsh
         run: |
@@ -54,4 +58,22 @@ jobs:
           $p.Refresh()
           if ($p.HasExited) { throw "Viewer exited: $($p.ExitCode)" }
           Write-Host "Viewer process started; CSV automation not yet verified"
+          $env:VIEWER_PID = "$($p.Id)"
+          @'
+          import os
+          from pywinauto import Desktop
+          for backend in ("win32", "uia"):
+              print("BACKEND", backend)
+              for w in Desktop(backend=backend).windows():
+                  print(w.window_text(), w.element_info.process_id)
+                  if w.element_info.process_id == int(os.environ["VIEWER_PID"]):
+                      w.print_control_identifiers()
+          '@ | Set-Content probe.py
+          python probe.py | Tee-Object viewer-controls.txt
+          if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: viewer-controls
+          path: viewer-controls.txt

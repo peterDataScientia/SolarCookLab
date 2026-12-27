@@ -1,0 +1,35 @@
+name: Tanzania 02 Paired Performance
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/tanzania_paired.py
+      - .github/workflows/thermal-tanzania-paired.yml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - run: python -m pip install numpy scipy pandas pymupdf
+      - run: |
+          echo 'a756d3fcc07cf4ca91ba995b45818d0b9189d0669b6c56dc094690994ac9824a  thermal/data/ao3c00314.pdf' | sha256sum -c -
+          python thermal/kakoko_vector.py thermal/data/ao3c00314.pdf thermal/results/gd
+          python thermal/material_interpolation.py
+          python thermal/nasa_power.py
+          python thermal/tanzania_paired.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tanzania-paired
+          path: |
+            thermal/results/tanzania_paired/
+            thermal/results/gd/
+            thermal/results/climate/

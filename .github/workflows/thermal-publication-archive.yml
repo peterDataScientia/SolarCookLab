@@ -1,0 +1,37 @@
+name: Archive Publication V03
+on:
+  push:
+    paths:
+      - '.github/workflows/thermal-publication-archive.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin main
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: publication-figures
+          run-id: 52124448522
+          github-token: ${{ github.token }}
+          path: thermal/publication/figures
+      - name: Archive verified files
+        run: |
+          test "$(find thermal/publication/figures -type f | wc -l)" -eq 8
+          git config user.name "SolarCookLab CI"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add thermal/publication/figures
+          git diff --cached --quiet && exit 0
+          git commit -m "Archive publication figures V03 and supporting CSV"
+          git push origin HEAD:main

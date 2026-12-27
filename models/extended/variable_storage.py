@@ -13,8 +13,12 @@ sys.path.insert(0,str(ROOT/"models/verma2022/model"))
 from temperature_properties import Material
 from solar_box_model import SolarBoxCookerModel
 
-def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.,weather_fn=None,boiling_C=100.,initial_C=34.1022,night_water_C=25.):
+def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.,weather_fn=None,boiling_C=100.,initial_C=34.1022,night_water_C=25.,low_temperature_floor=None):
     mat=Material(sample,scenario=scenario,room_temperature=room_temperature)
+    if low_temperature_floor is not None:
+        for name, points in mat.points.items():
+            if low_temperature_floor < points[0][0]:
+                mat.points[name]=[(low_temperature_floor,points[0][1])]+points
     A=.16; Cf=8372.; h=7.; H=5.04; hvf=55.; hp=192500.; dm=m/n
     weather=weather_fn if weather_fn is not None else SolarBoxCookerModel().weather
     def prop(name,T):

@@ -13,10 +13,10 @@ sys.path.insert(0,str(ROOT/"models/verma2022/model"))
 from temperature_properties import Material
 from solar_box_model import SolarBoxCookerModel
 
-def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.):
+def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.,weather_fn=None,boiling_C=100.,initial_C=34.1022,night_water_C=25.):
     mat=Material(sample,scenario=scenario,room_temperature=room_temperature)
     A=.16; Cf=8372.; h=7.; H=5.04; hvf=55.; hp=192500.; dm=m/n
-    weather=SolarBoxCookerModel().weather
+    weather=weather_fn if weather_fn is not None else SolarBoxCookerModel().weather
     def prop(name,T):
         p=np.array(mat.points[name])
         if np.min(T)<p[0,0] or np.max(T)>p[-1,0]:
@@ -45,7 +45,7 @@ def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperatu
         d,C,R,dx=storage(y[:n]); q=fn*A*(y[0]-y[n])/(1/hp+R[0]+1/hvf)
         d[0]-=q
         return np.r_[d/C,q/Cf]
-    def boil(t,y): return y[n]-100
+    def boil(t,y): return y[n]-boiling_C
     boil.direction=1
     def sparsity(extra):
         S=lil_matrix((n+extra,n+extra),dtype=int)
@@ -54,11 +54,11 @@ def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperatu
         if extra==2: S[n+1,0]=1; S[n+1,n]=1
         return S.tocsr()
     opts=dict(method="BDF",rtol=1e-8,atol=1e-8,max_step=60,events=boil)
-    s=solve_ivp(day,[0,36000],np.r_[np.full(n+1,34.1022),0.],dense_output=True,jac_sparsity=sparsity(2),**opts)
+    s=solve_ivp(day,[0,36000],np.r_[np.full(n+1,initial_C),0.],dense_output=True,jac_sparsity=sparsity(2),**opts)
     if not s.success: raise RuntimeError(s.message)
     yy=s.sol(np.arange(0,36001,30)); i=np.argmax(yy[:n].mean(axis=0)); T=yy[:n,i]
-    err=np.max(np.abs(dm*(enthalpy(yy[:n])-enthalpy(34.1022)).sum(axis=0)+Cf*(yy[n]-34.1022)-yy[n+1]))
-    z=solve_ivp(night,[0,36000],np.r_[T,25.],jac_sparsity=sparsity(1),**opts)
+    err=np.max(np.abs(dm*(enthalpy(yy[:n])-enthalpy(initial_C)).sum(axis=0)+Cf*(yy[n]-initial_C)-yy[n+1]))
+    z=solve_ivp(night,[0,36000],np.r_[T,night_water_C],jac_sparsity=sparsity(1),**opts)
     if not z.success: raise RuntimeError(z.message)
     en=dm*enthalpy(z.y[:n]).sum(axis=0)+Cf*z.y[n]
     return dict(sample=sample,scenario=scenario,n=n,day_min=s.t_events[0][0]/60 if len(s.t_events[0]) else np.inf,peak_mean_C=T.mean(),night_min=z.t_events[0][0]/60 if len(z.t_events[0]) else np.inf,peak_thickness_m=storage(T)[3].sum(),day_energy_residual_J=err,night_energy_residual_J=np.max(np.abs(en-en[0])))

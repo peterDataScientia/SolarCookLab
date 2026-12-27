@@ -1,0 +1,40 @@
+name: Origin Viewer probe
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/origin-viewer-probe.yml'
+      - 'materials/origin-input/**'
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout SHA256
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin main
+          git checkout --detach FETCH_HEAD
+      - name: Probe viewer and project inputs
+        shell: pwsh
+        run: |
+          $dir = 'materials/origin-input'
+          if (!(Test-Path $dir)) { throw 'Input directory missing: upload Viewer ZIP and experimental dataset ZIP first' }
+          Get-ChildItem $dir -Recurse | Format-Table Name,Length
+          $zip = Get-ChildItem $dir -Filter 'OriginViewer*.zip' | Select-Object -First 1
+          if (!$zip) { throw 'Viewer ZIP missing' }
+          Expand-Archive $zip.FullName -DestinationPath viewer -Force
+          $exe = Get-ChildItem viewer -Recurse -Filter '*.exe' | Select-Object -First 1
+          if (!$exe) { throw 'Viewer executable missing' }
+          Get-AuthenticodeSignature $exe.FullName | Format-List
+          $exe.VersionInfo | Format-List
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "Viewer exited: $($p.ExitCode)" }
+          Write-Host "Viewer process started; CSV automation not yet verified"
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue

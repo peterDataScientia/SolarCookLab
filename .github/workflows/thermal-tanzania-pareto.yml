@@ -1,0 +1,35 @@
+name: Tanzania 06 Pareto Assessment
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/tanzania_pareto.py
+      - .github/workflows/thermal-tanzania-pareto.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: tanzania-control
+          run-id: 52112546066
+          github-token: ${{ github.token }}
+          path: prior
+      - run: python -m pip install numpy pandas
+      - run: python thermal/tanzania_pareto.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tanzania-pareto
+          path: pareto/

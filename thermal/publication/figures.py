@@ -31,10 +31,17 @@ def dots(ax,w,metric,groups):
  ax.spines[['top','right']].set_visible(False)
 groups=[('equal_volume',50,1,'Equal volume (0.775 L)'),('equal_mass',50,1,'Equal mass (2.47 kg)')]
 fig,axs=plt.subplots(1,2,figsize=(10,4.5),layout='constrained')
-dots(axs[0],h,'Time to 95 °C (min)',groups)
-dots(axs[1],r,'95–85 °C retention (min)',groups)
-axs[0].set_ylim(0,340);axs[1].set_ylim(0,30)
-for ax,label in zip(axs,['A','B']):ax.set_title(label,loc='left',fontweight='bold',pad=36)
+for ax,w,metric,label in zip(axs,[h,r],['Heating time difference (min)','Retention time difference (min)'],['A','B']):
+ for i,(mode,t,f,desc) in enumerate(groups):
+  delta=w[(mode,t,f,'CS')]-w[(mode,t,f,'CG')]
+  lo,hi=delta.quantile([.05,.95]);mean=delta.mean()
+  ax.hlines(i,lo,hi,lw=2.2);ax.scatter(mean,i,s=65,zorder=3)
+ ax.axvline(0,color='black',ls='--',lw=1)
+ ax.set_yticks([0,1],['Equal volume','Equal mass']);ax.invert_yaxis()
+ ax.set_xlabel(metric);ax.set_title(label,loc='left',fontweight='bold')
+ ax.spines[['top','right']].set_visible(False)
+fig.suptitle('Craton soapstone minus Craton granite',fontweight='bold')
+fig.supxlabel('Points: scenario means; intervals: 5th–95th percentiles (n = 397)',fontsize=9)
 save(fig,'Fig08_comparison')
 fig,axs=plt.subplots(1,2,figsize=(10,4.5),layout='constrained')
 for i,(mode,f) in enumerate([('equal_volume',1),('equal_volume',2),('equal_mass',1),('equal_mass',2)]):
@@ -43,7 +50,7 @@ for i,(mode,f) in enumerate([('equal_volume',1),('equal_volume',2),('equal_mass'
 axs[0].axhline(.1,ls='--',color='black');axs[0].set_xticks(range(4),samples);axs[0].set_ylabel('Maximum conservative Biot number');axs[0].set_ylim(0,.11)
 axs[0].legend(loc='lower center',bbox_to_anchor=(.5,1.02),ncol=2,frameon=False,fontsize=8)
 dots(axs[1],h,'Time to 95 °C (min)',[('equal_volume',30,1,'Initial 30 °C'),('equal_volume',50,1,'Initial 50 °C')])
-axs[1].set_ylim(0,340)
+axs[1].set_ylim(296,308)
 for ax,label in zip(axs,['A','B']):ax.set_title(label,loc='left',fontweight='bold',pad=36)
 save(fig,'Fig10_audit')
 for w,name in [(h,'heating'),(r,'retention')]:

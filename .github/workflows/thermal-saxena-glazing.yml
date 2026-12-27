@@ -1,0 +1,27 @@
+name: Saxena 13 Explicit Glazing
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/saxena_glazing.py
+      - .github/workflows/thermal-saxena-glazing.yml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - run: python -m pip install numpy scipy pandas
+      - run: python thermal/saxena_glazing.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: saxena-glazing
+          path: thermal/results/saxena_glazing/

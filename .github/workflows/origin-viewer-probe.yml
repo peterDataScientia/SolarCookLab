@@ -9,6 +9,9 @@ jobs:
   probe:
     runs-on: windows-latest
     timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8:backslashreplace'
     steps:
       - name: Checkout SHA256
         shell: bash

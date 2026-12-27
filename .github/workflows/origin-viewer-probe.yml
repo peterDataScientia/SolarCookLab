@@ -53,12 +53,30 @@ jobs:
           @'
           import os
           from pywinauto import Desktop
+          pid = int(os.environ["VIEWER_PID"])
+          found = False
           for backend in ("win32", "uia"):
               print("BACKEND", backend)
-              for w in Desktop(backend=backend).windows():
-                  print(w.window_text(), w.element_info.process_id)
-                  if w.element_info.process_id == int(os.environ["VIEWER_PID"]):
-                      w.print_control_identifiers()
+              desktop = Desktop(backend=backend)
+              for w in desktop.windows():
+                  if w.element_info.process_id != pid:
+                      continue
+                  print("WINDOW", repr(w.window_text()), w.class_name(), w.handle)
+                  if not w.is_visible() or w.class_name() == "tooltips_class32":
+                      continue
+                  try:
+                      spec = desktop.window(handle=w.handle)
+                      spec.print_control_identifiers(depth=5)
+                      found = True
+                      if backend == "win32":
+                          try:
+                              w.capture_as_image().save("viewer-window.png")
+                          except Exception as exc:
+                              print("Screenshot unavailable:", exc)
+                  except Exception as exc:
+                      print("Control inspection error:", repr(exc))
+          if not found:
+              raise RuntimeError("No inspectable Viewer window found")
           '@ | Set-Content probe.py
           python probe.py | Tee-Object viewer-controls.txt
           if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }
@@ -67,4 +85,6 @@ jobs:
         if: always()
         with:
           name: viewer-controls
-          path: viewer-controls.txt
+          path: |
+            viewer-controls.txt
+            viewer-window.png

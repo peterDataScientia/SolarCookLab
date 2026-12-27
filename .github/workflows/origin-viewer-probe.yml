@@ -8,7 +8,7 @@ on:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout SHA256
         shell: bash
@@ -85,96 +85,70 @@ jobs:
           main = next(w for w in desktop.windows() if w.element_info.process_id == pid and ".opju" in w.window_text())
           spec = desktop.window(handle=main.handle)
           out = Path("extracted"); out.mkdir(exist_ok=True)
-          for name in ["Thermalconduc", "ThermalDifusi", "specificheatc", "specificheatc - Copy", "thermalcapaci", "Densityall", "Densityhigh", "Densitylowfinal", "density low mid"]:
+          import hashlib
+          win = Desktop(backend="win32").window(handle=main.handle)
+          names = ["conductivityhigh","conductivitylowmed","density low mid","Densityall","Densityhigh","Densitylowfinal","DIFFLOW","diffusivityall","Diffusivityhigh","Diffusivitylowmed","specificheatc","specificheatc - Copy","thermalcapaci","thermalcaplowmed","Thermalconduc","ThermalDifusi"]
+          seen=set()
+          for name in names:
               try:
-                  win = Desktop(backend="win32").window(handle=main.handle)
                   win.set_focus()
-                  lists = [w for w in win.descendants() if w.class_name()=="SysListView32"]
-                  activated = False
-                  for lv in lists:
+                  activated=False
+                  for lv in [w for w in win.descendants() if w.class_name()=="SysListView32"]:
                       for idx in range(lv.item_count()):
-                          entry = lv.get_item(idx)
-                          if entry.text() != name:
+                          entry=lv.get_item(idx)
+                          if entry.text()!=name:
                               continue
                           entry.select()
                           entry.ensure_visible()
                           lv.set_focus()
                           lv.type_keys("{ENTER}")
-                          time.sleep(2)
-                          if name not in win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]:
+                          time.sleep(1)
+                          if win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]!=name:
                               entry.click(double=True)
-                              time.sleep(2)
-                          activated = name in win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]
+                              time.sleep(1)
+                          activated=win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]==name
                           break
-                      if activated:
-                          break
-                  print("ACTIVE",name,win.window_text())
-                  if not activated:
-                      raise RuntimeError("Target workbook not active")
-                  spec.print_control_identifiers(depth=4)
-                  panes = [w for w in spec.descendants(control_type="Pane") if w.window_text()==name]
-                  if not panes:
-                      raise RuntimeError("Workbook pane not found")
-                  panes[0].set_focus()
-                  print("FOCUS",name,panes[0].rectangle())
-                  for menu in ("File","Edit"):
-                      try:
-                          win.menu_select(menu)
-                          time.sleep(.5)
-                          print("MENU",menu)
-                          for popup in Desktop(backend="uia").windows():
-                              if popup.element_info.process_id==pid:
-                                  for mi in popup.descendants(control_type="MenuItem"):
-                                      print("MENUITEM",repr(mi.window_text()),"enabled",mi.is_enabled())
-                          from pywinauto.keyboard import send_keys
-                          send_keys("{ESC}")
-                      except Exception as exc:
-                          print("MENU ERROR",menu,repr(exc))
-                  # Select the actual worksheet grid using native child handles.
-                  for child in win.descendants():
-                      r=child.rectangle()
-                      if r.left>=499 and r.width()>100 and r.height()>100:
-                          print("GRID CANDIDATE",child.class_name(),repr(child.window_text()),r)
-                  grid = Desktop(backend="win32").window(handle=panes[0].handle)
-                  children = [w for w in grid.descendants() if w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
-                  target = children[-1] if children else grid.wrapper_object()
-                  print("GRID TARGET",target.class_name(),target.rectangle())
-                  for ctl in grid.descendants():
-                      print("SHEET CONTROL",ctl.class_name(),repr(ctl.window_text()),ctl.rectangle())
-                  target.click(coords=(45,100))
-                  target.set_focus()
-                  clipboard.EmptyClipboard()
-                  from pywinauto.keyboard import send_keys
-                  target.type_keys("^a^c", pause=.3)
-                  print("CLIPBOARD FORMATS",clipboard.GetClipboardFormats())
-                  time.sleep(1)
-                  data = clipboard.GetData()
-                  if not isinstance(data,str) or "\t" not in data:
-                      raise ValueError("No tabular clipboard text")
-                  (out/(name+".raw.txt")).write_text(data,encoding="utf-8")
-                  print("RAW PREVIEW",name,repr(data[:2000]))
-                  rows = list(csv.reader(data.splitlines(), delimiter="\t"))
-                  if sum(len(row)>1 for row in rows)<2:
-                      raise ValueError("Insufficient tabular rows")
-                  with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
-                      csv.writer(fh).writerows(rows)
-                  print("EXTRACTED",name,len(rows),"COLUMN COUNTS",[len(r) for r in rows[:20]])
-                  numeric = 0
-                  for row in rows:
-                      for cell in row:
-                          try:
-                              float(cell.strip())
-                              numeric += 1
-                          except ValueError:
-                              pass
-                  print("NUMERIC CELLS",name,numeric)
-                  if numeric < 4:
-                      raise ValueError("Too few numeric cells for candidate dataset")
+                      if activated: break
+                  if not activated: raise RuntimeError("Activation failed")
+                  panes=[w for w in win.descendants() if w.class_name()=="_Ogn3df_" and w.window_text()==name]
+                  if not panes: raise RuntimeError("No native pane")
+                  pane=panes[0]
+                  tabs=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().height()<30 and w.rectangle().width()>100]
+                  positions=[None]+(list(range(25,min(tabs[0].rectangle().width(),340),45)) if tabs else [])
+                  count=0
+                  for x in positions:
+                      if x is not None:
+                          tabs[0].click(coords=(x,8))
+                          time.sleep(.3)
+                      grids=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
+                      for target in reversed(grids):
+                          for mode,coord in [("body",(45,100)),("header",(45,15))]:
+                              try:
+                                  target.click(coords=coord)
+                                  target.set_focus()
+                                  clipboard.EmptyClipboard()
+                                  target.type_keys("^a^c",pause=.15)
+                                  time.sleep(.2)
+                                  data=clipboard.GetData()
+                                  if not isinstance(data,str) or "\t" not in data: continue
+                                  digest=hashlib.sha256(data.encode()).hexdigest()
+                                  if (name,digest) in seen: continue
+                                  seen.add((name,digest))
+                                  count+=1
+                                  stem=name.replace(" ","_")+"_"+str(count)
+                                  (out/(stem+".raw.txt")).write_bytes(data.encode("utf-8"))
+                                  rows=list(csv.reader(data.splitlines(),delimiter="\t"))
+                                  with (out/(stem+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
+                                      csv.writer(fh).writerows(rows)
+                                  print("CANDIDATE",name,x,mode,stem,len(rows),[len(r) for r in rows[:20]],repr(data[:4000]))
+                              except Exception as exc:
+                                  print("COPY ERROR",name,x,mode,repr(exc))
+                          if count: break
+                  print("WORKBOOK COVERAGE",name,count)
               except Exception as exc:
-                  print("EXTRACTION FAILED",name,repr(exc))
-          print("EXPORTED FILES", [p.name for p in out.glob("*.csv")])
-          if len(list(out.glob("*.csv"))) < 3:
-              raise RuntimeError("Fewer than three candidate exports")
+                  print("WORKBOOK UNRESOLVED",name,repr(exc))
+          print("EXPORTED FILES",[p.name for p in out.glob("*.csv")])
+          if not seen: raise RuntimeError("No thermal candidates extracted")
           '@ | Set-Content probe.py
           python probe.py | Tee-Object viewer-controls.txt
           if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }

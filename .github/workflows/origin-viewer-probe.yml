@@ -87,7 +87,8 @@ jobs:
           out = Path("extracted"); out.mkdir(exist_ok=True)
           import hashlib
           win = Desktop(backend="win32").window(handle=main.handle)
-          names = ["conductivityhigh","conductivitylowmed","density low mid","Densityall","Densityhigh","Densitylowfinal","DIFFLOW","diffusivityall","Diffusivityhigh","Diffusivitylowmed","specificheatc","specificheatc - Copy","thermalcapaci","thermalcaplowmed","Thermalconduc","ThermalDifusi"]
+          names = ["conductivityhigh","conductivitylowmed","density low mid","Densityall","Densitylowfinal","DIFFLOW","diffusivityall","Diffusivityhigh","Diffusivitylowmed","specificheatc - Copy","thermalcaplowmed","thermalcapaci","specificheatc","Densityhigh","Thermalconduc","ThermalDifusi"]
+          archived = {p.read_bytes().decode("utf-8").replace("\r\n","\n").strip("\n") for p in Path("materials/origin-extracted").glob("run-*/*.tsv")}
           seen=set()
           for name in names:
               try:
@@ -109,12 +110,16 @@ jobs:
                           activated=win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]==name
                           break
                       if activated: break
-                  if not activated: raise RuntimeError("Activation failed")
+                  if not activated:
+                      print("ACTIVATION TITLE",name,repr(win.window_text()))
+                      raise RuntimeError("Activation failed")
                   panes=[w for w in win.descendants() if w.class_name()=="_Ogn3df_" and w.window_text()==name]
-                  if not panes: raise RuntimeError("No native pane")
+                  if not panes:
+                      print("PANE INVENTORY",name,[(w.class_name(),w.window_text()) for w in win.descendants() if w.class_name()=="_Ogn3df_"])
+                      raise RuntimeError("No native pane")
                   pane=panes[0]
                   tabs=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().height()<30 and w.rectangle().width()>100]
-                  positions=[None]+(list(range(25,min(tabs[0].rectangle().width(),340),45)) if tabs else [])
+                  positions=[None]+(list(range(15,min(tabs[0].rectangle().width(),340),30)) if tabs else [])
                   count=0
                   for x in positions:
                       if x is not None:
@@ -122,15 +127,18 @@ jobs:
                           time.sleep(.3)
                       grids=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
                       for target in reversed(grids):
-                          for mode,coord in [("body",(45,100)),("header",(45,15))]:
+                          for mode,coord in [("body",(45,100)),("header",(45,15)),("label",(45,45))]:
                               try:
                                   target.click(coords=coord)
                                   target.set_focus()
                                   clipboard.EmptyClipboard()
-                                  target.type_keys("^a^c",pause=.15)
+                                  target.type_keys("^a^c" if mode=="body" else "^c",pause=.15)
                                   time.sleep(.2)
                                   data=clipboard.GetData()
-                                  if not isinstance(data,str) or "\t" not in data: continue
+                                  if not isinstance(data,str) or not data.strip(): continue
+                                  if mode!="body": print("HEADER PROBE",name,x,mode,repr(data[:500]))
+                                  if "\t" not in data: continue
+                                  if data.replace("\r\n","\n").strip("\n") in archived: continue
                                   digest=hashlib.sha256(data.encode()).hexdigest()
                                   if (name,digest) in seen: continue
                                   seen.add((name,digest))
@@ -143,16 +151,18 @@ jobs:
                                   print("CANDIDATE",name,x,mode,stem,len(rows),[len(r) for r in rows[:20]],repr(data[:4000]))
                               except Exception as exc:
                                   print("COPY ERROR",name,x,mode,repr(exc))
-                          if count: break
+
                   print("WORKBOOK COVERAGE",name,count)
               except Exception as exc:
                   print("WORKBOOK UNRESOLVED",name,repr(exc))
           print("EXPORTED FILES",[p.name for p in out.glob("*.csv")])
-          if not seen: raise RuntimeError("No thermal candidates extracted")
+          if not seen: print("NO NEW THERMAL CANDIDATES; inspect diagnostics")
           '@ | Set-Content probe.py
           python probe.py | Tee-Object viewer-controls.txt
           if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          # Density Book4 already archived; skip repeat extraction.
+          if ($true) { exit 0 }
           $density = $projects | Where-Object Name -match 'density and porosity' | Select-Object -First 1
           if (!$density) { throw 'Density project missing' }
           $p = Start-Process $exe.FullName -ArgumentList ('"' + $density.FullName + '"') -PassThru
@@ -218,6 +228,5 @@ jobs:
           name: viewer-controls
           path: |
             viewer-controls.txt
-            density-controls.txt
             viewer-window.png
             extracted/*

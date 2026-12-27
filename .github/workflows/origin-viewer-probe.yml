@@ -117,9 +117,34 @@ jobs:
                       raise RuntimeError("Workbook pane not found")
                   panes[0].set_focus()
                   print("FOCUS",name,panes[0].rectangle())
+                  for menu in ("File","Edit"):
+                      try:
+                          win.menu_select(menu)
+                          time.sleep(.5)
+                          print("MENU",menu)
+                          for popup in Desktop(backend="uia").windows():
+                              if popup.element_info.process_id==pid:
+                                  for mi in popup.descendants(control_type="MenuItem"):
+                                      print("MENUITEM",repr(mi.window_text()),"enabled",mi.is_enabled())
+                          from pywinauto.keyboard import send_keys
+                          send_keys("{ESC}")
+                      except Exception as exc:
+                          print("MENU ERROR",menu,repr(exc))
+                  # Select the actual worksheet grid using native child handles.
+                  for child in win.descendants():
+                      r=child.rectangle()
+                      if r.left>=499 and r.width()>100 and r.height()>100:
+                          print("GRID CANDIDATE",child.class_name(),repr(child.window_text()),r)
+                  grid = Desktop(backend="win32").window(handle=panes[0].handle)
+                  children = [w for w in grid.descendants() if w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
+                  target = children[-1] if children else grid.wrapper_object()
+                  print("GRID TARGET",target.class_name(),target.rectangle())
+                  target.click(coords=(15,15))
+                  target.set_focus()
                   clipboard.EmptyClipboard()
                   from pywinauto.keyboard import send_keys
-                  send_keys("^a^c", pause=.2)
+                  target.type_keys("^a^c", pause=.2)
+                  print("CLIPBOARD FORMATS",clipboard.GetClipboardFormats())
                   time.sleep(1)
                   data = clipboard.GetData()
                   if not isinstance(data,str) or "\t" not in data:

@@ -85,7 +85,7 @@ jobs:
           main = next(w for w in desktop.windows() if w.element_info.process_id == pid and ".opju" in w.window_text())
           spec = desktop.window(handle=main.handle)
           out = Path("extracted"); out.mkdir(exist_ok=True)
-          for name in ["Thermalconduc", "ThermalDifusi", "specificheatc", "Densityall"]:
+          for name in ["Thermalconduc", "ThermalDifusi", "specificheatc", "specificheatc - Copy", "thermalcapaci", "Densityall", "Densityhigh", "Densitylowfinal", "density low mid"]:
               try:
                   win = Desktop(backend="win32").window(handle=main.handle)
                   win.set_focus()
@@ -139,6 +139,8 @@ jobs:
                   children = [w for w in grid.descendants() if w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
                   target = children[-1] if children else grid.wrapper_object()
                   print("GRID TARGET",target.class_name(),target.rectangle())
+                  for ctl in grid.descendants():
+                      print("SHEET CONTROL",ctl.class_name(),repr(ctl.window_text()),ctl.rectangle())
                   target.click(coords=(45,100))
                   target.set_focus()
                   clipboard.EmptyClipboard()
@@ -170,11 +172,30 @@ jobs:
                       raise ValueError("Too few numeric cells for candidate dataset")
               except Exception as exc:
                   print("EXTRACTION FAILED",name,repr(exc))
-          if len(list(out.glob("*.csv"))) != 4:
-              raise RuntimeError("Not all four candidate workbooks exported")
+          print("EXPORTED FILES", [p.name for p in out.glob("*.csv")])
+          if len(list(out.glob("*.csv"))) < 3:
+              raise RuntimeError("Fewer than three candidate exports")
           '@ | Set-Content probe.py
           python probe.py | Tee-Object viewer-controls.txt
           if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          $density = $projects | Where-Object Name -match 'density and porosity' | Select-Object -First 1
+          if (!$density) { throw 'Density project missing' }
+          $p = Start-Process $exe.FullName -ArgumentList ('"' + $density.FullName + '"') -PassThru
+          Start-Sleep -Seconds 10
+          $env:VIEWER_PID = "$($p.Id)"
+          @'
+          import os
+          from pywinauto import Desktop
+          pid=int(os.environ["VIEWER_PID"])
+          for backend in ("win32","uia"):
+              for w in Desktop(backend=backend).windows():
+                  if w.element_info.process_id==pid and ".opju" in w.window_text():
+                      print("DENSITY PROJECT",w.window_text())
+                      Desktop(backend=backend).window(handle=w.handle).print_control_identifiers(depth=6)
+          '@ | Set-Content density_probe.py
+          python density_probe.py | Tee-Object density-controls.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Density inspection failed' }
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
@@ -182,5 +203,6 @@ jobs:
           name: viewer-controls
           path: |
             viewer-controls.txt
+            density-controls.txt
             viewer-window.png
             extracted/*

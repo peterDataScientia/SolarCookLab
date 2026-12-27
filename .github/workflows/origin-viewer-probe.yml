@@ -90,7 +90,7 @@ jobs:
           out = Path("extracted"); out.mkdir(exist_ok=True)
           import hashlib
           win = Desktop(backend="win32").window(handle=main.handle)
-          names = ["conductivityhigh","conductivitylowmed","density low mid","Densityall","Densitylowfinal","DIFFLOW","diffusivityall","Diffusivityhigh","Diffusivitylowmed","specificheatc - Copy","thermalcaplowmed","thermalcapaci","specificheatc","Densityhigh","Thermalconduc","ThermalDifusi"]
+          names = ["thermalcapaci","Densityhigh","Thermalconduc","density low mid","Densitylowfinal"]
           archived = {p.read_bytes().decode("utf-8").replace("\r\n","\n").strip("\n") for p in Path("materials/origin-extracted").glob("run-*/*.tsv")}
           seen=set()
           for name in names:
@@ -130,7 +130,7 @@ jobs:
                           time.sleep(.3)
                       grids=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
                       for target in reversed(grids):
-                          for mode,coord in [("body",(45,100)),("header",(45,15)),("label",(45,45))]:
+                          for mode,coord in [("body",(45,100)),("header",(45,15)),("label",(45,45)),("label",(45,65)),("label",(45,85))]:
                               try:
                                   target.click(coords=coord)
                                   target.set_focus()
@@ -165,7 +165,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
           # Density Book4 already archived; skip repeat extraction.
-          if ($true) { exit 0 }
+          # Run Book4 metadata probe
           $density = $projects | Where-Object Name -match 'density and porosity' | Select-Object -First 1
           if (!$density) { throw 'Density project missing' }
           $p = Start-Process $exe.FullName -ArgumentList ('"' + $density.FullName + '"') -PassThru
@@ -199,25 +199,28 @@ jobs:
                   break
               grids=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
               for target in reversed(grids):
-                  try:
-                      target.click(coords=(45,100))
-                      target.set_focus()
-                      clipboard.EmptyClipboard()
-                      target.type_keys("^a^c",pause=.3)
-                      time.sleep(.5)
-                      data=clipboard.GetData()
-                      if not isinstance(data,str) or "\t" not in data or data in seen:
-                          continue
-                      rows=list(csv.reader(data.splitlines(),delimiter="\t"))
-                      seen.add(data)
-                      name="Book4_candidate_"+str(len(seen))
-                      (out/(name+".raw.txt")).write_text(data,encoding="utf-8")
-                      with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
-                          csv.writer(fh).writerows(rows)
-                      print("DENSITY RAW",name,repr(data[:4000]))
-                      print("DENSITY SHAPE",name,len(rows),[len(r) for r in rows[:20]])
-                  except Exception as exc:
-                      print("BOOK4 COPY ERROR",repr(exc))
+                  for mode,coord in [("header",(45,15)),("label",(45,45)),("label",(45,65)),("body",(45,100))]:
+                      try:
+                          target.click(coords=coord)
+                          target.set_focus()
+                          clipboard.EmptyClipboard()
+                          target.type_keys("^a^c" if mode=="body" else "^c",pause=.2)
+                          time.sleep(.3)
+                          data=clipboard.GetData()
+                          if not isinstance(data,str) or not data.strip():
+                              continue
+                          print("BOOK4 PROBE",index,mode,repr(data[:4000]))
+                          if "\t" not in data or data in seen:
+                              continue
+                          rows=list(csv.reader(data.splitlines(),delimiter="\t"))
+                          seen.add(data)
+                          name="Book4_metadata_"+str(len(seen))
+                          (out/(name+".raw.txt")).write_bytes(data.encode("utf-8"))
+                          with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
+                              csv.writer(fh).writerows(rows)
+                          print("DENSITY RAW",name,repr(data[:4000]))
+                      except Exception as exc:
+                          print("BOOK4 COPY ERROR",repr(exc))
           if not seen:
               raise RuntimeError("Book4 extraction failed")
           print("BOOK4 UNIQUE CANDIDATES",len(seen))
@@ -231,5 +234,6 @@ jobs:
           name: viewer-controls
           path: |
             viewer-controls.txt
+            density-controls.txt
             viewer-window.png
             extracted/*

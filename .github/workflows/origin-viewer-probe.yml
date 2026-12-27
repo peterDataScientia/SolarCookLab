@@ -86,20 +86,45 @@ jobs:
           spec = desktop.window(handle=main.handle)
           out = Path("extracted"); out.mkdir(exist_ok=True)
           for name in ["Thermalconduc", "ThermalDifusi", "specificheatc", "Densityall"]:
-              item = spec.child_window(title=name, control_type="ListItem")
-              item.double_click_input()
-              time.sleep(2)
-              print("ACTIVE", name, main.window_text())
-              spec.print_control_identifiers(depth=3)
               try:
+                  win = Desktop(backend="win32").window(handle=main.handle)
+                  win.set_focus()
+                  lists = [w for w in win.descendants() if w.class_name()=="SysListView32"]
+                  activated = False
+                  for lv in lists:
+                      for idx in range(lv.item_count()):
+                          entry = lv.get_item(idx)
+                          if entry.text() != name:
+                              continue
+                          entry.select()
+                          entry.ensure_visible()
+                          lv.set_focus()
+                          lv.type_keys("{ENTER}")
+                          time.sleep(2)
+                          if name not in win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]:
+                              entry.click(double=True)
+                              time.sleep(2)
+                          activated = name in win.window_text().split(" - Origin Viewer")[0].split("/Folder1/")[-1]
+                          break
+                      if activated:
+                          break
+                  print("ACTIVE",name,win.window_text())
+                  if not activated:
+                      raise RuntimeError("Target workbook not active")
+                  spec.print_control_identifiers(depth=4)
+                  panes = [w for w in spec.descendants(control_type="Pane") if w.window_text()==name]
+                  if not panes:
+                      raise RuntimeError("Workbook pane not found")
+                  panes[0].set_focus()
+                  print("FOCUS",name,panes[0].rectangle())
                   clipboard.EmptyClipboard()
                   from pywinauto.keyboard import send_keys
                   send_keys("^a^c", pause=.2)
                   time.sleep(1)
                   data = clipboard.GetData()
-                  if not isinstance(data,str) or "\\t" not in data:
+                  if not isinstance(data,str) or "\t" not in data:
                       raise ValueError("No tabular clipboard text")
-                  rows = list(csv.reader(data.splitlines(), delimiter="\\t"))
+                  rows = list(csv.reader(data.splitlines(), delimiter="\t"))
                   if sum(len(row)>1 for row in rows)<2:
                       raise ValueError("Insufficient tabular rows")
                   with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:

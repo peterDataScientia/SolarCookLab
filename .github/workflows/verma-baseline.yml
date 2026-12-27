@@ -1,0 +1,31 @@
+name: Verma baseline verification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/verma-baseline.yml'
+      - 'models/verma2022/model/**'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: models/verma2022/model
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python build_model.py
+      - run: |
+          set -o pipefail
+          python test_model.py | tee validation.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Verma2022-model
+          path: |
+            models/verma2022/model/
+            models/verma2022/results/verma_results.csv

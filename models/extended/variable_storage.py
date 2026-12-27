@@ -1,0 +1,64 @@
+"""Mass-coordinate finite-volume model, temperature-dependent properties.
+Quasi-static expansion at fixed area; no mechanical work or lateral losses.
+Retains Verma benchmark daytime vessel coupling.
+"""
+import sys
+from pathlib import Path
+import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.sparse import lil_matrix
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/"models/materials"))
+sys.path.insert(0,str(ROOT/"models/verma2022/model"))
+from temperature_properties import Material
+from solar_box_model import SolarBoxCookerModel
+
+def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.):
+    mat=Material(sample,scenario=scenario,room_temperature=room_temperature)
+    A=.16; Cf=8372.; h=7.; H=5.04; hvf=55.; hp=192500.; dm=m/n
+    weather=SolarBoxCookerModel().weather
+    def prop(name,T):
+        p=np.array(mat.points[name])
+        if np.min(T)<p[0,0] or np.max(T)>p[-1,0]:
+            raise ValueError(f"{name} outside data range")
+        return np.interp(T,p[:,0],p[:,1])
+    def enthalpy(T):
+        p=np.array(mat.points["cp"]); t=p[:,0]; c=p[:,1]
+        E=np.r_[0,np.cumsum(np.diff(t)*(c[:-1]+c[1:])/2)]
+        i=np.clip(np.searchsorted(t,T,side="right")-1,0,len(t)-2)
+        d=T-t[i]
+        return E[i]+c[i]*d+.5*(c[i+1]-c[i])/(t[i+1]-t[i])*d*d
+    def storage(T):
+        k=prop("k",T); dx=dm/(A*prop("rho",T)); C=dm*prop("cp",T)
+        R=dx/(2*k)
+        q=A*np.diff(T)/(R[:-1]+R[1:])
+        d=np.zeros(n); d[:-1]+=q; d[1:]-=q
+        return d,C,R,dx
+    def day(t,y):
+        T=y[:n]; Tf=y[n]; I,Ta=weather(t)
+        d,C,R,dx=storage(T); hs=1/(1/hp+R[0])
+        M=np.array([[h+H,-h*f,-h*(1-f)],[-h,h+hvf,0],[-h,0,h+hs]])
+        air,tv,tp=np.linalg.solve(M,[H*Ta,I+hvf*Tf,I+hs*T[0]])
+        d[0]+=hs*(1-f)*A*(tp-T[0])
+        return np.r_[d/C,hvf*f*A*(tv-Tf)/Cf,A*(I-H*(air-Ta))]
+    def night(t,y):
+        d,C,R,dx=storage(y[:n]); q=fn*A*(y[0]-y[n])/(1/hp+R[0]+1/hvf)
+        d[0]-=q
+        return np.r_[d/C,q/Cf]
+    def boil(t,y): return y[n]-100
+    boil.direction=1
+    def sparsity(extra):
+        S=lil_matrix((n+extra,n+extra),dtype=int)
+        for i in range(n): S[i,max(0,i-1):min(n,i+2)]=1
+        S[0,n]=1; S[n,0]=1; S[n,n]=1
+        if extra==2: S[n+1,0]=1; S[n+1,n]=1
+        return S.tocsr()
+    opts=dict(method="BDF",rtol=1e-8,atol=1e-8,max_step=60,events=boil)
+    s=solve_ivp(day,[0,36000],np.r_[np.full(n+1,34.1022),0.],dense_output=True,jac_sparsity=sparsity(2),**opts)
+    if not s.success: raise RuntimeError(s.message)
+    yy=s.sol(np.arange(0,36001,30)); i=np.argmax(yy[:n].mean(axis=0)); T=yy[:n,i]
+    err=np.max(np.abs(dm*(enthalpy(yy[:n])-enthalpy(34.1022)).sum(axis=0)+Cf*(yy[n]-34.1022)-yy[n+1]))
+    z=solve_ivp(night,[0,36000],np.r_[T,25.],jac_sparsity=sparsity(1),**opts)
+    if not z.success: raise RuntimeError(z.message)
+    en=dm*enthalpy(z.y[:n]).sum(axis=0)+Cf*z.y[n]
+    return dict(sample=sample,scenario=scenario,n=n,day_min=s.t_events[0][0]/60 if len(s.t_events[0]) else np.inf,peak_mean_C=T.mean(),night_min=z.t_events[0][0]/60 if len(z.t_events[0]) else np.inf,peak_thickness_m=storage(T)[3].sum(),day_energy_residual_J=err,night_energy_residual_J=np.max(np.abs(en-en[0])))

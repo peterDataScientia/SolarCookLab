@@ -13,13 +13,13 @@ sys.path.insert(0,str(ROOT/"models/verma2022/model"))
 from temperature_properties import Material
 from solar_box_model import SolarBoxCookerModel
 
-def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.,weather_fn=None,boiling_C=100.,initial_C=34.1022,night_water_C=25.,low_temperature_floor=None):
+def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperature=20.,weather_fn=None,boiling_C=100.,initial_C=34.1022,night_water_C=25.,low_temperature_floor=None,area=.16,charge_at_end=False):
     mat=Material(sample,scenario=scenario,room_temperature=room_temperature)
     if low_temperature_floor is not None:
         for name, points in mat.points.items():
             if low_temperature_floor < points[0][0]:
                 mat.points[name]=[(low_temperature_floor,points[0][1])]+points
-    A=.16; Cf=8372.; h=7.; H=5.04; hvf=55.; hp=192500.; dm=m/n
+    A=area; Cf=8372.; h=7.; H=5.04; hvf=55.; hp=192500.; dm=m/n
     weather=weather_fn if weather_fn is not None else SolarBoxCookerModel().weather
     def prop(name,T):
         p=np.array(mat.points[name])
@@ -60,9 +60,9 @@ def simulate(sample="US",scenario="original",m=15,n=40,f=.2,fn=.2,room_temperatu
     opts=dict(method="BDF",rtol=1e-8,atol=1e-8,max_step=60,events=boil)
     s=solve_ivp(day,[0,36000],np.r_[np.full(n+1,initial_C),0.],dense_output=True,jac_sparsity=sparsity(2),**opts)
     if not s.success: raise RuntimeError(s.message)
-    yy=s.sol(np.arange(0,36001,30)); i=np.argmax(yy[:n].mean(axis=0)); T=yy[:n,i]
+    yy=s.sol(np.arange(0,36001,30)); i=np.argmax(yy[:n].mean(axis=0)); peak=yy[:n,i].mean(); T=yy[:n,-1] if charge_at_end else yy[:n,i]
     err=np.max(np.abs(dm*(enthalpy(yy[:n])-enthalpy(initial_C)).sum(axis=0)+Cf*(yy[n]-initial_C)-yy[n+1]))
     z=solve_ivp(night,[0,36000],np.r_[T,night_water_C],jac_sparsity=sparsity(1),**opts)
     if not z.success: raise RuntimeError(z.message)
     en=dm*enthalpy(z.y[:n]).sum(axis=0)+Cf*z.y[n]
-    return dict(sample=sample,scenario=scenario,n=n,day_min=s.t_events[0][0]/60 if len(s.t_events[0]) else np.inf,peak_mean_C=T.mean(),night_min=z.t_events[0][0]/60 if len(z.t_events[0]) else np.inf,peak_thickness_m=storage(T)[3].sum(),day_energy_residual_J=err,night_energy_residual_J=np.max(np.abs(en-en[0])))
+    return dict(sample=sample,scenario=scenario,n=n,day_min=s.t_events[0][0]/60 if len(s.t_events[0]) else np.inf,peak_mean_C=peak,discharge_start_C=T.mean(),night_min=z.t_events[0][0]/60 if len(z.t_events[0]) else np.inf,peak_thickness_m=storage(T)[3].sum(),day_energy_residual_J=err,night_energy_residual_J=np.max(np.abs(en-en[0])))

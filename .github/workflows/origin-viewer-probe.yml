@@ -77,6 +77,38 @@ jobs:
                       print("Control inspection error:", repr(exc))
           if not found:
               raise RuntimeError("No inspectable Viewer window found")
+          import time
+          from pywinauto import clipboard
+          from pathlib import Path
+          import csv
+          desktop = Desktop(backend="uia")
+          main = next(w for w in desktop.windows() if w.element_info.process_id == pid and ".opju" in w.window_text())
+          spec = desktop.window(handle=main.handle)
+          out = Path("extracted"); out.mkdir(exist_ok=True)
+          for name in ["Thermalconduc", "ThermalDifusi", "specificheatc", "Densityall"]:
+              item = spec.child_window(title=name, control_type="ListItem")
+              item.double_click_input()
+              time.sleep(2)
+              print("ACTIVE", name, main.window_text())
+              spec.print_control_identifiers(depth=3)
+              try:
+                  clipboard.EmptyClipboard()
+                  from pywinauto.keyboard import send_keys
+                  send_keys("^a^c", pause=.2)
+                  time.sleep(1)
+                  data = clipboard.GetData()
+                  if not isinstance(data,str) or "\\t" not in data:
+                      raise ValueError("No tabular clipboard text")
+                  rows = list(csv.reader(data.splitlines(), delimiter="\\t"))
+                  if sum(len(row)>1 for row in rows)<2:
+                      raise ValueError("Insufficient tabular rows")
+                  with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
+                      csv.writer(fh).writerows(rows)
+                  print("EXTRACTED",name,len(rows))
+              except Exception as exc:
+                  print("EXTRACTION FAILED",name,repr(exc))
+          if len(list(out.glob("*.csv"))) != 4:
+              raise RuntimeError("Not all four candidate workbooks exported")
           '@ | Set-Content probe.py
           python probe.py | Tee-Object viewer-controls.txt
           if ($LASTEXITCODE -ne 0) { throw 'UI inspection failed' }
@@ -88,3 +120,4 @@ jobs:
           path: |
             viewer-controls.txt
             viewer-window.png
+            extracted/*.csv

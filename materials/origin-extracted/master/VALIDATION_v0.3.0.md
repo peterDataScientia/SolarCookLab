@@ -1,0 +1,3 @@
+# Master v0.3.0
+
+Run 16 original metadata: ../run-52129386430/. Conductivity W/(m*K), high-temperature density g/cm3 and porosity % confirmed directly. Book4 density header kg/m3 conflicts with numerical scale and Kakoko et al. (2023), DOI 10.1021/acsomega.3c00314. Existing SI conversion assumes g/cm3; this is an explicitly flagged interpretation, not a source correction. Book4 temperature assignment remains provisional. High-temperature volumetric capacity temperature mapping and three identity discrepancies remain flagged. No numerical or provenance changes. No new measurements. 48 rows, 224 property values. Not independent experimental validation.

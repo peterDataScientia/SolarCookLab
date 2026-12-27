@@ -28,23 +28,12 @@ jobs:
         run: |
           $dir = 'materials/origin-input'
           New-Item -ItemType Directory -Force $dir | Out-Null
-          $headers = @{'Accept'='application/json'}
-          $data = Invoke-RestMethod 'https://api.mendeley.com/datasets/gh8y7rbmy7/versions/1/files' -Headers $headers
-          $data | ConvertTo-Json -Depth 10 | Write-Host
-          $items = if ($data.files) { $data.files } else { $data }
-          foreach ($item in $items) {
-            $url = $item.content_details.download_url
-            if ($url -and $item.filename) {
-              Invoke-WebRequest $url -OutFile (Join-Path $dir $item.filename)
-            }
-          }
-          if (!(Get-ChildItem $dir -Filter 'OriginViewer*.zip')) {
-            $page = Invoke-WebRequest 'https://www.originlab.com/Viewer/'
-            $links = @($page.Links | Where-Object { $_.href -match 'OriginViewer.*\.zip' })
-            if (!$links) { throw 'Official viewer page has no direct ZIP link; manual installer upload required' }
-            $uri = [uri]::new([uri]'https://www.originlab.com/Viewer/', [string]$links[0].href)
-            Invoke-WebRequest $uri.AbsoluteUri -OutFile (Join-Path $dir 'OriginViewer.zip')
-          }
+          $dataset = Get-ChildItem $dir -Filter 'EXPERIMENTAL*.zip' | Select-Object -First 1
+          if (!$dataset) { throw 'Experimental ZIP missing' }
+          Expand-Archive $dataset.FullName -DestinationPath experimental -Force
+          $projects = @(Get-ChildItem experimental -Recurse -Filter '*.opju')
+          if (!$projects) { throw 'No OPJU projects found' }
+          $projects | Format-Table Name,Length
           Get-ChildItem $dir -Recurse | Format-Table Name,Length
           $zip = Get-ChildItem $dir -Filter 'OriginViewer*.zip' | Select-Object -First 1
           if (!$zip) { throw 'Viewer ZIP missing' }
@@ -53,7 +42,9 @@ jobs:
           if (!$exe) { throw 'Viewer executable missing' }
           Get-AuthenticodeSignature $exe.FullName | Format-List
           $exe.VersionInfo | Format-List
-          $p = Start-Process $exe.FullName -PassThru
+          $project = $projects | Where-Object Name -match 'heat capacity' | Select-Object -First 1
+          if (!$project) { throw 'Heat capacity project missing' }
+          $p = Start-Process $exe.FullName -ArgumentList ('"' + $project.FullName + '"') -PassThru
           Start-Sleep -Seconds 10
           $p.Refresh()
           if ($p.HasExited) { throw "Viewer exited: $($p.ExitCode)" }

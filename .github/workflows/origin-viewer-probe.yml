@@ -193,6 +193,47 @@ jobs:
                   if w.element_info.process_id==pid and ".opju" in w.window_text():
                       print("DENSITY PROJECT",w.window_text())
                       Desktop(backend=backend).window(handle=w.handle).print_control_identifiers(depth=6)
+          from pathlib import Path
+          import csv, time
+          from pywinauto import clipboard
+          win=next(w for w in Desktop(backend="win32").windows() if w.element_info.process_id==pid and ".opju" in w.window_text())
+          pane=next(w for w in win.descendants() if w.class_name()=="_Ogn3df_" and w.window_text()=="Book4")
+          grids=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
+          if not grids:
+              raise RuntimeError("No Book4 grid")
+          out=Path("extracted")
+          seen=set()
+          tabs=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.rectangle().height()<30 and w.rectangle().width()>100 and w.is_visible()]
+          for index in range(8):
+              if index and tabs:
+                  tabs[0].click(coords=(25+index*45,8))
+                  time.sleep(1)
+              elif index:
+                  break
+              grids=[w for w in pane.descendants() if w.class_name()=="AfxWnd140u" and w.is_visible() and w.rectangle().width()>100 and w.rectangle().height()>100]
+              for target in reversed(grids):
+                  try:
+                      target.click(coords=(45,100))
+                      target.set_focus()
+                      clipboard.EmptyClipboard()
+                      target.type_keys("^a^c",pause=.3)
+                      time.sleep(.5)
+                      data=clipboard.GetData()
+                      if not isinstance(data,str) or "\t" not in data or data in seen:
+                          continue
+                      rows=list(csv.reader(data.splitlines(),delimiter="\t"))
+                      seen.add(data)
+                      name="Book4_candidate_"+str(len(seen))
+                      (out/(name+".raw.txt")).write_text(data,encoding="utf-8")
+                      with (out/(name+".csv")).open("w",encoding="utf-8-sig",newline="") as fh:
+                          csv.writer(fh).writerows(rows)
+                      print("DENSITY RAW",name,repr(data[:4000]))
+                      print("DENSITY SHAPE",name,len(rows),[len(r) for r in rows[:20]])
+                  except Exception as exc:
+                      print("BOOK4 COPY ERROR",repr(exc))
+          if not seen:
+              raise RuntimeError("Book4 extraction failed")
+          print("BOOK4 UNIQUE CANDIDATES",len(seen))
           '@ | Set-Content density_probe.py
           python density_probe.py | Tee-Object density-controls.txt
           if ($LASTEXITCODE -ne 0) { throw 'Density inspection failed' }

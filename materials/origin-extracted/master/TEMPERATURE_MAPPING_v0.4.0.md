@@ -1,0 +1,3 @@
+# Temperature mapping audit
+
+32 high-temperature records at 264.5, 364.5, 464.5, 564.5, 664.5, 764.5, 864.5 and 964.5 C. For each sample and temperature, compare rho_original * cp_original with all eight high-temperature Cvol values of that sample. Maximum matched relative difference 0.0003718817068287805% ; minimum nonmatching relative difference 2.1872297604353608%. All matched errors below 0.001%. Unique numerical mapping supported by the published calculation Cvol=rho*Cp. This is not direct extraction of the original temperature header or independent experimental validation. Low-temperature Cvol mapping directly extracted earlier. Book4 room-temperature assignment remains flagged, no numeric changes. Three identity discrepancies retained.

@@ -1,0 +1,36 @@
+name: Tanzania Publication Figures
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - thermal/publication/figures.py
+      - .github/workflows/thermal-publication.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: tanzania-audit
+          run-id: 52118106314
+          github-token: ${{ github.token }}
+          path: stage07
+      - run: python -m pip install numpy pandas matplotlib figentra==0.2.1
+      - run: python thermal/publication/figures.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publication-figures
+          path: publication_figures/

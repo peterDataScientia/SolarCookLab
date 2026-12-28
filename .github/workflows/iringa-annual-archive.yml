@@ -1,0 +1,47 @@
+name: Iringa annual archive
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/iringa-annual-archive.yml'
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout SHA256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin main
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52239711153
+          pattern: iringa-annual-aggregated
+          path: annual_archive
+      - name: Verify and archive datasets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p climate/results/annual
+          find annual_archive -name 'annual_*.csv' -exec cp {} climate/results/annual/ \;
+          python - <<'PY'
+          import csv
+          from pathlib import Path
+          p=Path("climate/results/annual")
+          for name,n in {"master":18250,"ranking":10,"by_year":50,"by_month":600,"seasonal":40}.items():
+              rows=list(csv.DictReader((p/f"annual_{name}.csv").open()))
+              assert len(rows)==n,(name,len(rows))
+              print(name,len(rows))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add climate/results/annual
+          git commit -m "Archive verified five-year annual reliability datasets"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:main

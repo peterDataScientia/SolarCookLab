@@ -1,0 +1,32 @@
+name: Iringa annual aggregation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/iringa-annual-aggregation.yml'
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout SHA256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin main
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52230464357
+          pattern: iringa-operational-annual-*
+          path: annual_inputs
+      - run: python climate/aggregate_operational_annual.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iringa-annual-aggregated
+          path: annual_*.csv

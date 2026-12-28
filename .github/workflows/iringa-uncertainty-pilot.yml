@@ -1,0 +1,35 @@
+name: Iringa material uncertainty pilot
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/iringa-uncertainty-pilot.yml'
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [2, 5, 7, 9]
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout SHA256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin main
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy==2.5.5 scipy==1.18.1
+      - run: python climate/uncertainty_pilot.py ${{ matrix.candidate }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uncertainty-${{ matrix.candidate }}
+          path: uncertainty_*.csv
